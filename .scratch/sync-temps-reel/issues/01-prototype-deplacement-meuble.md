@@ -1,7 +1,7 @@
 # Prototype : synchroniser le déplacement d'un meuble sans écho
 
 Type: prototype
-Status: open
+Status: claimed
 Blocked by:
 
 ## Question
