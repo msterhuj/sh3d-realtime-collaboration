@@ -25,7 +25,7 @@ Mécanisme validé : l'hôte numérote chaque opération (la sienne ou celle d'u
 
 1. Arrivée : **validé**. L'invité reçoit les meubles de l'hôte (sérialisation Java des `HomePieceOfFurniture`, id conservé).
 2. Mouvement continu sans écho : **validé**. ~500 opérations dans chaque sens, aucune boucle, aucune réaction de SH3D rediffusée.
-3. Annuler/refaire : **validé** (retour de l'utilisateur, non tracé dans les logs). Les opérations reçues n'entrent pas dans la pile locale. SH3D annule un déplacement de façon relative (`-dx, -dy`), donc Ctrl+Z n'écrase pas un déplacement fait entre-temps par un autre.
+3. Annuler/refaire : **validé** (confirmé par l'utilisateur en test manuel, non tracé dans les logs). Les opérations reçues n'entrent pas dans la pile locale. SH3D annule un déplacement de façon relative (`-dx, -dy`), donc Ctrl+Z n'écrase pas un déplacement fait entre-temps par un autre.
 4. Conflit : **validé**. Glissements concurrents hôte/invité : 548 valeurs distantes ignorées le temps de l'acquittement, puis même état des deux côtés. Le test sans interface (3 participants, 300 déplacements concurrents, ajout et suppression concurrents) converge, et la suppression l'emporte.
 
 Découvertes :
