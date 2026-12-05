@@ -36,7 +36,7 @@ _Avoid_ : asset, ressource
 Une pièce du plan au sens de Sweet Home 3D (Room), jamais un espace de collaboration.
 
 **Copie locale** :
-Le `.sh3d` qu'un invité conserve de la maison partagée ; il n'est plus relié à la session.
+Le `.sh3d` de la fenêtre d'un invité : écrit pendant la session, il lui reste ensuite comme une maison ordinaire. Il ne fait jamais foi.
 _Avoid_ : sauvegarde, backup
 
 **Groupe de propriétés** :

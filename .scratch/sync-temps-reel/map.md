@@ -27,6 +27,7 @@ Une spec v1 implémentable (modèle de synchro, protocole, couverture du modèle
 - [Granularité des opérations et groupes de propriétés](issues/05-granularite-operations.md) : [table de propriétés](table-proprietes.md) ; un groupe correspond à une intention, alternatives exclusives et éléments géométriques regroupés, un groupe par extrémité de mur ; détection par comparaison au dernier état connu ([ADR 0005](../../docs/adr/0005-detection-par-comparaison.md)) ; réglages photo/vidéo et caméras courantes en vue ; enfants source de vérité des groupes de meubles.
 - [Bornes de ressources des contenus reçus](issues/14-bornes-ressources.md) : SH3D ne borne rien ; 64 Mio, 256 entrées et 2²⁶ px par contenu, 1 Gio et 4 096 contenus par session, contrôlés à l'annonce, à la réception et dans la passe par entrée ; OOM transitoire possible sur petit tas.
 - [Cas limites d'annuler/refaire](issues/08-annuler-cas-limites.md) : SH3D annule tel quel, puis le plugin ne garde que les groupes dont le participant est le dernier écrivain, l'existence comprise ; un conteneur est protégé par son contenu ; références disparues nettoyées localement ; annulation partielle ou sans effet acceptée ([ADR 0006](../../docs/adr/0006-annulation-filtree-par-dernier-ecrivain.md)).
+- [Copie locale de l'invité](issues/07-copie-locale-invite.md) : fichier de la fenêtre de l'invité (`setName` à l'arrivée), dans `Documents/Sweet Home 3D Realtime`, nommé d'après le fichier de l'hôte et horodaté, jamais écrasé ; écriture atomique toutes les 5 min si modifié et à toute déconnexion, fermeture comprise ; Ctrl+S et « Enregistrer sous » inchangés ; les opérations distantes marquent la maison modifiée ; récupération automatique de SH3D laissée telle quelle.
 - [Sort d'un asset refusé](issues/13-asset-refuse.md) : seuls l'émetteur (qui annule son propre ajout) et l'hôte filtrent ; un refus par l'hôte devient un refus de chaque opération concernée ; l'hôte contrôle toute sa maison avant de l'ouvrir au réseau et tient un budget unique pour la maison ; un invité qui refuse quitte la session ; 9 motifs en liste fermée ([ADR 0007](../../docs/adr/0007-filtrage-des-contenus-a-l-emission-et-chez-l-hote.md)).
 
 ## Not yet specified
@@ -35,6 +36,7 @@ Une spec v1 implémentable (modèle de synchro, protocole, couverture du modèle
 - Stratégie de test automatisée de deux instances Sweet Home 3D (dépend de la stack).
 - Grandes maisons : taille de l'état transmis à l'arrivée, débit des mouvements continus, mémoire de la copie connue et coût de la comparaison (ADR 0005). Garde de géométrie (compter sommets et faces) contre l'OOM des modèles denses, seulement si les tas de 640 Mio à 1 Gio comptent.
 - Installation et distribution du `.sh3p` aux participants.
+- `modified` remis à false par une annulation locale alors que des opérations distantes ne sont pas enregistrées (ticket 07) : SH3D le recalcule à partir de champs privés.
 
 ## Out of scope
 
@@ -44,3 +46,4 @@ Une spec v1 implémentable (modèle de synchro, protocole, couverture du modèle
 - Accès par Internet intégré au produit (VPN maillé type Tailscale à la charge des participants).
 - Verrou d'objet à la sélection et présence des autres (sélection, curseurs) : amélioration après v1.
 - Découverte automatique de l'hôte sur le réseau local.
+- Version Mac App Store de Sweet Home 3D (bac à sable) : seuls les livrables SourceForge sont visés ([ticket 07](issues/07-copie-locale-invite.md)).
