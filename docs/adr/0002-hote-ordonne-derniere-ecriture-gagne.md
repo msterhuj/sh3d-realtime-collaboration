@@ -1,6 +1,6 @@
 # Conflits : l'hôte ordonne, la dernière écriture gagne par groupe de propriétés
 
-L'hôte applique toutes les opérations dans l'ordre où il les reçoit ; cet ordre est la vérité. Deux modifications concurrentes du même groupe de propriétés (ex. les deux extrémités d'un mur, ou position et angle d'un meuble) : la dernière appliquée par l'hôte gagne, en bloc, pour éviter des géométries mi-l'une mi-l'autre. Une suppression gagne contre une modification concurrente.
+L'hôte applique toutes les opérations dans l'ordre où il les reçoit ; cet ordre est la vérité. Deux modifications concurrentes du même groupe de propriétés (ex. une extrémité d'un mur avec sa jonction, ou position et angle d'un meuble) : la dernière appliquée par l'hôte gagne, en bloc, pour éviter des géométries mi-l'une mi-l'autre. Une suppression gagne contre une modification concurrente.
 
 ## Considered Options
 
