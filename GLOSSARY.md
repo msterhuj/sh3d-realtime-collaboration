@@ -34,3 +34,15 @@ Une pièce du plan au sens de Sweet Home 3D (Room), jamais un espace de collabor
 **Copie locale** :
 Le `.sh3d` qu'un invité conserve de la maison partagée ; il n'est plus relié à la session.
 _Avoid_ : sauvegarde, backup
+
+**Acquittement** :
+La rediffusion par l'hôte d'une opération à son propre émetteur, qui lui confirme sa place dans l'ordre de l'hôte.
+_Avoid_ : ack, confirmation
+
+**Écriture en attente** :
+Une modification qu'un invité a appliquée chez lui et que l'hôte n'a pas encore acquittée ; tant qu'elle attend, les valeurs distantes du même groupe de propriétés de l'objet sont ignorées.
+_Avoid_ : pending, modification locale
+
+**Refus** :
+L'acquittement d'une opération que l'hôte n'a pas appliquée ; il porte l'état qui fait foi pour que l'émetteur s'y aligne.
+_Avoid_ : rejet, nack, erreur
