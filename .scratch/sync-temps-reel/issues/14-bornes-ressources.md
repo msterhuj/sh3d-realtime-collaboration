@@ -1,7 +1,7 @@
 # Bornes de ressources des contenus reçus
 
 Type: research
-Status: open
+Status: claimed
 Blocked by:
 
 ## Question
