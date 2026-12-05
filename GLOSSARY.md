@@ -35,6 +35,10 @@ Une pièce du plan au sens de Sweet Home 3D (Room), jamais un espace de collabor
 Le `.sh3d` qu'un invité conserve de la maison partagée ; il n'est plus relié à la session.
 _Avoid_ : sauvegarde, backup
 
+**Groupe de propriétés** :
+Les propriétés d'un objet qu'une même intention de l'utilisateur modifie ensemble et qui ne s'appliquent qu'en bloc (ex. la position d'un meuble, une extrémité de mur, la couleur ou la texture d'un sol) ; c'est l'unité de la dernière écriture gagnante.
+_Avoid_ : champ, attribut
+
 **Acquittement** :
 La rediffusion par l'hôte d'une opération à son propre émetteur, qui lui confirme sa place dans l'ordre de l'hôte.
 _Avoid_ : ack, confirmation
