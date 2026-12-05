@@ -24,13 +24,13 @@ Une spec v1 implémentable (modèle de synchro, protocole, couverture du modèle
 - [Protocole hôte–invités](issues/03-protocole.md) : TCP direct, pas de chiffrement et mot de passe par défi-réponse HMAC ([ADR 0004](../../docs/adr/0004-tcp-direct-sans-chiffrement.md)). Versions de plugin identiques, sans évolution de schéma. Codec binaire unique piloté par la table de propriétés. Acquittement par rediffusion, écritures en attente, refus explicites. Empreinte périodique pour détecter une divergence, salves atomiques de 30 ms, invité lent coupé.
 - [Durcir le parseur XML contre les modèles reçus](issues/11-xxe-modeles-recus.md) : `javax.xml.accessExternalDTD=""` posée par le plugin bloque XXE dans SH3D (lue à chaque création de parseur) ; en plus, refus de tout modèle reçu contenant un DOCTYPE.
 - [URL absolues dans les modèles reçus](issues/12-url-absolues-modeles-recus.md) : tout modèle reçu est réécrit dans un zip, puis chaque référence est vérifiée par le JDK (elle doit rester dans le zip) avec les règles des quatre chargeurs ; refus de LWS. Environ 80 lignes, quelques ms par modèle.
+- [Granularité des opérations et groupes de propriétés](issues/05-granularite-operations.md) : [table de propriétés](table-proprietes.md) ; un groupe correspond à une intention, alternatives exclusives et éléments géométriques regroupés, un groupe par extrémité de mur ; détection par comparaison au dernier état connu ([ADR 0005](../../docs/adr/0005-detection-par-comparaison.md)) ; réglages photo/vidéo et caméras courantes en vue ; enfants source de vérité des groupes de meubles.
 
 ## Not yet specified
 
 - UX du plugin : menus « Ouvrir au réseau » / « Rejoindre », liste des participants, état de connexion, messages d'erreur (version, mot de passe).
-- Interactions Sweet Home 3D qui changent le modèle par des chemins peu évidents (dialogues de modification, import de meubles, changement d'unité dans les préférences, glisser-déposer depuis le catalogue) : à revoir une fois l'inventaire du modèle et le protocole posés.
 - Stratégie de test automatisée de deux instances Sweet Home 3D (dépend de la stack).
-- Grandes maisons : taille de l'état transmis à l'arrivée, débit des mouvements continus.
+- Grandes maisons : taille de l'état transmis à l'arrivée, débit des mouvements continus, mémoire de la copie connue et coût de la comparaison (ADR 0005).
 - Installation et distribution du `.sh3p` aux participants.
 
 ## Out of scope
