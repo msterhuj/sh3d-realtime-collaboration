@@ -1,0 +1,35 @@
+# Carte : édition temps réel d'un plan Sweet Home 3D
+
+Label : wayfinder:map
+
+## Destination
+
+Une spec v1 implémentable (modèle de synchro, protocole, couverture du modèle, assets, stack), adossée au verdict du prototype de risque « déplacement de meuble synchronisé sans écho ». La suite part sur `/to-spec`.
+
+## Notes
+
+- Lire `GLOSSARY.md`, `docs/adr/` et `docs/research/` avant chaque ticket ; parler le vocabulaire du glossaire.
+- Tickets grilling : appeler les skills `grilling` et `domain-modeling` (ADR et glossaire au fil de l'eau). Tickets research : skill `research`, résultat dans `docs/research/`.
+- Cible imposée : plugin Sweet Home 3D 7.6.1 (version stricte, identique chez tous), bytecode Java 8, dépendances aplaties dans le `.sh3p`.
+- Décisions de cadrage : hôte qui ouvre au réseau local, pas de serveur central ([ADR 0001](../../docs/adr/0001-hote-ouvre-au-reseau.md)) ; l'hôte ordonne, dernière écriture gagnante par groupe de propriétés, suppression gagnante ([ADR 0002](../../docs/adr/0002-hote-ordonne-derniere-ecriture-gagne.md)).
+- Cadrage validé en grilling : 2–5 participants ; annuler/refaire n'annule que ses propres actions et se diffuse ; on synchronise tout ce que le `.sh3d` persiste, pas l'état de vue (sélection, niveau affiché, zoom, caméra courante) ; mouvements diffusés en continu (façon Figma) ; seul l'hôte enregistre le `.sh3d` ; la session s'arrête au départ de l'hôte, les invités gardent leur fenêtre ; adresse `IP:port` saisie à la main, mot de passe optionnel ; l'invité garde une copie locale (toutes les 5 min et à la déconnexion).
+- Préférences : robustesse et simplicité avant coût de dev. Pas de code de production avant validation de la carte.
+
+## Decisions so far
+
+## Not yet specified
+
+- UX du plugin : menus « Ouvrir au réseau » / « Rejoindre », liste des participants, état de connexion, messages d'erreur (version, mot de passe).
+- Interactions Sweet Home 3D qui changent le modèle par des chemins peu évidents (dialogues de modification, import de meubles, changement d'unité dans les préférences, glisser-déposer depuis le catalogue) : à revoir une fois l'inventaire du modèle et le protocole posés.
+- Stratégie de test automatisée de deux instances Sweet Home 3D (dépend de la stack).
+- Grandes maisons : taille de l'état transmis à l'arrivée, débit des mouvements continus.
+- Installation et distribution du `.sh3p` aux participants.
+
+## Out of scope
+
+- Serveur central auto-hébergé (Docker) : remplacé par l'hôte ([ADR 0001](../../docs/adr/0001-hote-ouvre-au-reseau.md)).
+- Édition hors ligne longue et fusion ultérieure ; migration d'hôte.
+- Participants avec des versions différentes de Sweet Home 3D ou du plugin.
+- Accès par Internet intégré au produit (VPN maillé type Tailscale à la charge des participants).
+- Verrou d'objet à la sélection et présence des autres (sélection, curseurs) : amélioration après v1.
+- Découverte automatique de l'hôte sur le réseau local.
