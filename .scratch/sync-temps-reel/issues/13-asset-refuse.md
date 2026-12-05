@@ -1,7 +1,7 @@
 # Sort d'un asset refusé
 
 Type: grilling
-Status: open
+Status: claimed
 Blocked by:
 
 ## Question
