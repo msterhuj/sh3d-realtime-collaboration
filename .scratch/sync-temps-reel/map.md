@@ -17,6 +17,8 @@ Une spec v1 implémentable (modèle de synchro, protocole, couverture du modèle
 
 ## Decisions so far
 
+- [Inventaire du modèle à synchroniser](issues/04-inventaire-modele.md) : 15 classes + Home, changements silencieux détectables, état de vue mêlé au modèle, réactions locales de SH3D à ne pas rediffuser.
+
 ## Not yet specified
 
 - UX du plugin : menus « Ouvrir au réseau » / « Rejoindre », liste des participants, état de connexion, messages d'erreur (version, mot de passe).
