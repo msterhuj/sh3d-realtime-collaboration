@@ -30,3 +30,7 @@ _Avoid_ : patch, delta, événement
 
 **Pièce** :
 Une pièce du plan au sens de Sweet Home 3D (Room), jamais un espace de collaboration.
+
+**Copie locale** :
+Le `.sh3d` qu'un invité conserve de la maison partagée ; il n'est plus relié à la session.
+_Avoid_ : sauvegarde, backup
