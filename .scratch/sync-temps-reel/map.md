@@ -22,6 +22,7 @@ Une spec v1 implémentable (modèle de synchro, protocole, couverture du modèle
 - [Transfert des assets ajoutés en cours de session](issues/06-assets-en-session.md) : unité de transfert selon les règles de SH3D, identité par SHA-1 SH3D, recréation via `TemporaryURLContent`, catalogue par défaut par id + digest.
 - [Stack technique du plugin](issues/02-stack-technique.md) : Java 8 sans dépendance, compilé contre le jar officiel 7.5, Gradle, JUnit 5 + tests sans interface, CI GitHub Actions à la publication, GPL-3.0-or-later ([ADR 0003](../../docs/adr/0003-licence-gpl3.md)).
 - [Protocole hôte–invités](issues/03-protocole.md) : TCP direct, pas de chiffrement et mot de passe par défi-réponse HMAC ([ADR 0004](../../docs/adr/0004-tcp-direct-sans-chiffrement.md)). Versions de plugin identiques, sans évolution de schéma. Codec binaire unique piloté par la table de propriétés. Acquittement par rediffusion, écritures en attente, refus explicites. Empreinte périodique pour détecter une divergence, salves atomiques de 30 ms, invité lent coupé.
+- [Durcir le parseur XML contre les modèles reçus](issues/11-xxe-modeles-recus.md) : `javax.xml.accessExternalDTD=""` posée par le plugin bloque XXE dans SH3D (lue à chaque création de parseur) ; en plus, refus de tout modèle reçu contenant un DOCTYPE.
 
 ## Not yet specified
 
