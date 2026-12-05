@@ -1,7 +1,7 @@
 # Granularité des opérations et groupes de propriétés
 
 Type: grilling
-Status: open
+Status: claimed
 Blocked by: 01, 04
 
 ## Question

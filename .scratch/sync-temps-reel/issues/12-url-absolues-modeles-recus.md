@@ -1,7 +1,7 @@
 # URL absolues dans les modèles reçus
 
 Type: research
-Status: open
+Status: claimed
 Blocked by:
 
 ## Question
