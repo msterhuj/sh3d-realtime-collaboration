@@ -1,7 +1,7 @@
 # Durcir le parseur XML contre les modèles reçus
 
 Type: research
-Status: open
+Status: claimed
 Blocked by:
 
 ## Question
