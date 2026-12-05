@@ -24,3 +24,7 @@ Voir [docs/research/bornes-ressources.md](../../../docs/research/bornes-ressourc
 - **Où vérifier** : à l'annonce, avant tout octet, en réservant le budget de session ; à la réception, un compteur par entrée (un dépassement viole le protocole) ; dans la passe par entrée des tickets 11 et 12, avant la `TemporaryURLContent`. Environ 50 lignes plus une table de tests, 0,2 s pour un contenu de 64 Mio.
 - **Limite assumée** : un `OutOfMemoryError` transitoire reste possible sur un petit tas (OBJ très dense de 40 à 64 Mio avec 1 Gio ou moins, image de 40 à 67 Mpx avec 640 Mio). Ni Java 8 ni Windows 32 bits n'ont été exécutés, ni 3DS mesuré.
 - **Brouillard** : exclusion d'un participant par l'hôte et garde de géométrie, ajoutés à la carte.
+
+## Comments
+
+- Modifié par [Sort d'un asset refusé](13-asset-refuse.md) : chez l'hôte, le budget de session est un compteur unique par maison partagée (contenus présents à l'ouverture au réseau, puis chaque contenu accepté), et non un compteur par invité.

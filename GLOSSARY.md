@@ -28,6 +28,10 @@ _Avoid_ : connexion, partie
 Un changement atomique de la maison partagée émis par un participant.
 _Avoid_ : patch, delta, événement
 
+**Contenu** :
+Un fichier que la maison partagée référence et qui voyage avec elle : modèle 3D, texture, icône, image de fond.
+_Avoid_ : asset, ressource
+
 **Pièce** :
 Une pièce du plan au sens de Sweet Home 3D (Room), jamais un espace de collaboration.
 
