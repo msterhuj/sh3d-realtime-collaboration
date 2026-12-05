@@ -23,6 +23,7 @@ Une spec v1 implémentable (modèle de synchro, protocole, couverture du modèle
 - [Stack technique du plugin](issues/02-stack-technique.md) : Java 8 sans dépendance, compilé contre le jar officiel 7.5, Gradle, JUnit 5 + tests sans interface, CI GitHub Actions à la publication, GPL-3.0-or-later ([ADR 0003](../../docs/adr/0003-licence-gpl3.md)).
 - [Protocole hôte–invités](issues/03-protocole.md) : TCP direct, pas de chiffrement et mot de passe par défi-réponse HMAC ([ADR 0004](../../docs/adr/0004-tcp-direct-sans-chiffrement.md)). Versions de plugin identiques, sans évolution de schéma. Codec binaire unique piloté par la table de propriétés. Acquittement par rediffusion, écritures en attente, refus explicites. Empreinte périodique pour détecter une divergence, salves atomiques de 30 ms, invité lent coupé.
 - [Durcir le parseur XML contre les modèles reçus](issues/11-xxe-modeles-recus.md) : `javax.xml.accessExternalDTD=""` posée par le plugin bloque XXE dans SH3D (lue à chaque création de parseur) ; en plus, refus de tout modèle reçu contenant un DOCTYPE.
+- [URL absolues dans les modèles reçus](issues/12-url-absolues-modeles-recus.md) : tout modèle reçu est réécrit dans un zip, puis chaque référence est vérifiée par le JDK (elle doit rester dans le zip) avec les règles des quatre chargeurs ; refus de LWS. Environ 80 lignes, quelques ms par modèle.
 
 ## Not yet specified
 
