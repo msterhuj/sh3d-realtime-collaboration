@@ -50,3 +50,7 @@ _Avoid_ : pending, modification locale
 **Refus** :
 L'acquittement d'une opération que l'hôte n'a pas appliquée ; il porte l'état qui fait foi pour que l'émetteur s'y aligne.
 _Avoid_ : rejet, nack, erreur
+
+**Annulation** :
+Le Ctrl+Z d'un participant. Il ne défait que ses propres modifications que personne n'a réécrites depuis.
+_Avoid_ : undo, retour arrière
