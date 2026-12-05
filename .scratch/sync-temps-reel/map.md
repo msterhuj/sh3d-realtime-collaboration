@@ -18,6 +18,7 @@ Une spec v1 implémentable (modèle de synchro, protocole, couverture du modèle
 ## Decisions so far
 
 - [Inventaire du modèle à synchroniser](issues/04-inventaire-modele.md) : 15 classes + Home, changements silencieux détectables, état de vue mêlé au modèle, réactions locales de SH3D à ne pas rediffuser.
+- [Transfert des assets ajoutés en cours de session](issues/06-assets-en-session.md) : unité de transfert selon les règles de SH3D, identité par SHA-1 SH3D, recréation via `TemporaryURLContent`, catalogue par défaut par id + digest.
 
 ## Not yet specified
 
