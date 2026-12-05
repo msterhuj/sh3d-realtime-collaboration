@@ -11,7 +11,7 @@ Une spec v1 implémentable (modèle de synchro, protocole, couverture du modèle
 - Lire `GLOSSARY.md`, `docs/adr/` et `docs/research/` avant chaque ticket ; parler le vocabulaire du glossaire.
 - Tickets grilling : appeler les skills `grilling` et `domain-modeling` (ADR et glossaire au fil de l'eau). Tickets research : skill `research`, résultat dans `docs/research/`.
 - Cible : plugin Java (bytecode Java 8, sans dépendance) pour Sweet Home 3D 7.5/7.6.1 ; participants compatibles s'ils ont la même version du plugin et le même format de fichier SH3D (ticket 02).
-- Décisions de cadrage : hôte qui ouvre au réseau local, pas de serveur central ([ADR 0001](../../docs/adr/0001-hote-ouvre-au-reseau.md)) ; l'hôte ordonne, dernière écriture gagnante par groupe de propriétés, suppression gagnante ([ADR 0002](../../docs/adr/0002-hote-ordonne-derniere-ecriture-gagne.md)).
+- Décisions de cadrage : hôte qui ouvre au réseau local, pas de serveur central ([ADR 0001](../../docs/adr/0001-hote-ouvre-au-reseau.md)) ; l'hôte ordonne, dernière écriture gagnante par groupe de propriétés, suppression gagnante ([ADR 0002](../../docs/adr/0002-hote-ordonne-derniere-ecriture-gagne.md)) ; TCP direct sans chiffrement ([ADR 0004](../../docs/adr/0004-tcp-direct-sans-chiffrement.md)).
 - Cadrage validé en grilling : 2–5 participants ; annuler/refaire n'annule que ses propres actions et se diffuse ; on synchronise tout ce que le `.sh3d` persiste, pas l'état de vue (sélection, niveau affiché, zoom, caméra courante) ; mouvements diffusés en continu (façon Figma) ; seul l'hôte enregistre le `.sh3d` ; la session s'arrête au départ de l'hôte, les invités gardent leur fenêtre ; adresse `IP:port` saisie à la main, mot de passe optionnel ; l'invité garde une copie locale (toutes les 5 min et à la déconnexion).
 - Préférences : robustesse et simplicité avant coût de dev. Pas de code de production avant validation de la carte.
 
@@ -21,6 +21,7 @@ Une spec v1 implémentable (modèle de synchro, protocole, couverture du modèle
 - [Inventaire du modèle à synchroniser](issues/04-inventaire-modele.md) : 15 classes + Home, changements silencieux détectables, état de vue mêlé au modèle, réactions locales de SH3D à ne pas rediffuser.
 - [Transfert des assets ajoutés en cours de session](issues/06-assets-en-session.md) : unité de transfert selon les règles de SH3D, identité par SHA-1 SH3D, recréation via `TemporaryURLContent`, catalogue par défaut par id + digest.
 - [Stack technique du plugin](issues/02-stack-technique.md) : Java 8 sans dépendance, compilé contre le jar officiel 7.5, Gradle, JUnit 5 + tests sans interface, CI GitHub Actions à la publication, GPL-3.0-or-later ([ADR 0003](../../docs/adr/0003-licence-gpl3.md)).
+- [Protocole hôte–invités](issues/03-protocole.md) : TCP direct, pas de chiffrement et mot de passe par défi-réponse HMAC ([ADR 0004](../../docs/adr/0004-tcp-direct-sans-chiffrement.md)). Versions de plugin identiques, sans évolution de schéma. Codec binaire unique piloté par la table de propriétés. Acquittement par rediffusion, écritures en attente, refus explicites. Empreinte périodique pour détecter une divergence, salves atomiques de 30 ms, invité lent coupé.
 
 ## Not yet specified
 
@@ -32,7 +33,7 @@ Une spec v1 implémentable (modèle de synchro, protocole, couverture du modèle
 
 ## Out of scope
 
-- Serveur central auto-hébergé (Docker) : remplacé par l'hôte ([ADR 0001](../../docs/adr/0001-hote-ouvre-au-reseau.md)).
+- Serveur central auto-hébergé (Docker) : remplacé par l'hôte en v1 ([ADR 0001](../../docs/adr/0001-hote-ouvre-au-reseau.md)). Visé pour une v2, une fois la v1 complète : un serveur qui héberge plusieurs maisons, liste celles qu'on peut rejoindre avec les participants déjà présents, et permet le travail à distance.
 - Édition hors ligne longue et fusion ultérieure ; migration d'hôte.
 - Participants avec des versions différentes de Sweet Home 3D ou du plugin.
 - Accès par Internet intégré au produit (VPN maillé type Tailscale à la charge des participants).

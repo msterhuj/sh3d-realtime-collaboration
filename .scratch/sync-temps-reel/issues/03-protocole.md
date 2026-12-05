@@ -1,9 +1,24 @@
 # Protocole hôte–invités
 
 Type: grilling
-Status: claimed
+Status: resolved
 Blocked by: 01, 02
 
 ## Question
 
 Quel protocole entre l'hôte et les invités : transport (piste : TCP brut à messages préfixés par leur longueur, validé par le prototype ; WebSocket écarté faute de besoin et de support dans Java 8), format des messages (la sérialisation Java du prototype expose à l'exécution de code par désérialisation de données réseau), poignée de main (même version du plugin et même format de fichier SH3D, mot de passe optionnel), et mécanisme par lequel un invité qui applique ses modifications immédiatement converge quand l'hôte en a ordonné une autre avant (ADR 0002) ?
+
+## Answer
+
+- **Transport** : TCP direct, une connexion par invité vers l'hôte, port 7654 par défaut et modifiable. Trames : longueur sur 4 octets puis contenu ; une trame de plus de 64 Mio coupe la connexion. `TCP_NODELAY`. Ping toutes les 5 s si rien ne circule, connexion morte après 15 s sans rien recevoir. Les assets passent par la même connexion, découpés en morceaux pour ne pas retarder les mouvements. WebSocket et TLS écartés ([ADR 0004](../../../docs/adr/0004-tcp-direct-sans-chiffrement.md)).
+- **Mot de passe** : défi-réponse. L'hôte envoie un nonce, l'invité répond HMAC-SHA256(mot de passe, nonce), l'hôte compare en temps constant. Le contenu circule en clair (ADR 0004).
+- **Poignée de main** : `HELLO` (identifiant fixe du protocole, version du plugin, `Home.CURRENT_VERSION`, nom affiché) → refus de version portant les deux versions, ou `CHALLENGE` (nonce, envoyé même sans mot de passe) → `AUTH` → `WELCOME` (identifiant de participant attribué par l'hôte) puis état initial (ticket 09). Rien sur la maison n'est échangé avant `WELCOME`. Toute fermeture volontaire passe par `BYE` avec un motif.
+- **Pas d'évolution de schéma** : les versions du plugin doivent être strictement égales. Seuls `HELLO` et le refus de version ont une forme figée pour toujours.
+- **Format des valeurs** : un seul codec binaire écrit à la main (`DataOutputStream`), piloté par la table de propriétés (groupe, accès, ordre d'application des setters ; ticket 05). Une modification porte l'id de l'objet, le groupe et ses valeurs dans l'ordre de la table. Une création porte la classe (liste fermée des 15 classes), les champs fixés à la création et tous les groupes ; le récepteur l'applique avec le même code qu'une modification. Références par id, contenus par empreinte SHA-1 (ticket 06). Tests d'aller-retour par classe, champ par champ. Jamais de sérialisation Java. Le XML de SH3D a été écarté : il ne sait pas appliquer un groupe partiel, fait double emploi avec la table, a des lacunes et ouvre une surface XXE et d'URL arbitraires. Voir [docs/research/sh3d-xml-fragments.md](../../../docs/research/sh3d-xml-fragments.md).
+- **Convergence** (généralise le prototype) : chaque participant numérote ses opérations (`opId`). L'hôte donne à chaque salve un `seq` global et la rediffuse à tous ; pour l'émetteur, c'est l'acquittement. L'invité tient ses écritures en attente par (objet, groupe de propriétés), au dernier `opId` émis. Il ignore les valeurs distantes d'une paire en attente et libère la paire à l'acquittement de ce dernier `opId`. L'ordre garanti par TCP suffit. Une suppression reçue s'applique toujours et purge les écritures en attente de l'objet. Les ids des nouveaux objets sont générés localement par SH3D. L'hôte applique ses propres opérations directement.
+- **Refus** : l'hôte n'écarte jamais une opération en silence. Une opération qu'il n'applique pas (par exemple, un objet déjà supprimé) est acquittée par un refus qui porte les valeurs du groupe qui font foi, ou l'absence de l'objet.
+- **Empreinte** : toutes les 10 s, quand aucune écriture n'est en attente, l'hôte envoie un hash de l'état synchronisé au `seq` courant, calculé objet par objet dans un ordre stable via la table de propriétés. En cas d'écart, l'invité journalise et redemande un état complet (chemin du ticket 09).
+- **Salves** : regroupement toutes les 30 ms, en ne gardant que la dernière valeur par (objet, groupe). Une salve = un message = un `seq`, appliqué d'un bloc dans une seule tâche de l'EDT.
+- **Files** : par connexion, un fil de lecture et un fil d'écriture avec une file bornée. Si cette file déborde, l'hôte coupe l'invité, qui passe par la reconnexion.
+- **Modèle de menace** : défense complète contre le réseau non authentifié (avant `AUTH`, seulement des trames bornées `HELLO`/`AUTH`). Protection des participants authentifiés contre l'exécution de code et la fuite de fichiers locaux (pas de sérialisation Java, classes en liste fermée, aucune URL de contenu acceptée, tailles bornées), pas contre le vandalisme. Le parseur XML non durci du chargeur Collada fait l'objet du ticket 11.
+- **Logique de l'hôte sans Swing** : ordre, acquittements, refus et empreinte ne dépendent que du `Home` et des connexions, pour les tests sans interface et pour un futur serveur v2 sans écran.
