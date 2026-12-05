@@ -1,7 +1,7 @@
 # Copie locale de l'invité
 
 Type: grilling
-Status: open
+Status: claimed
 Blocked by:
 
 ## Question
