@@ -1,7 +1,7 @@
 # Indicateur « modifié » remis à faux par une annulation
 
 Type: research
-Status: open
+Status: claimed
 Blocked by:
 
 ## Question

@@ -1,7 +1,7 @@
 # Tenue des grandes maisons
 
 Type: research
-Status: open
+Status: claimed
 Blocked by:
 
 ## Question
