@@ -1,7 +1,7 @@
 # Intercepter les actions d'annulation et d'enregistrement
 
 Type: research
-Status: open
+Status: claimed
 Blocked by:
 
 ## Question
