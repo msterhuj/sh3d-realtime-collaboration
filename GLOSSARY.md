@@ -55,6 +55,10 @@ _Avoid_ : pending, modification locale
 L'acquittement d'une opération que l'hôte n'a pas appliquée ; il porte l'état qui fait foi pour que l'émetteur s'y aligne.
 _Avoid_ : rejet, nack, erreur
 
+**Fenêtre de modification** :
+La boîte de dialogue modale de Sweet Home 3D qui modifie les objets sélectionnés (meuble, mur, pièce, niveau…). Au clic sur OK, elle réécrit tous les champs qu'elle a lus à son ouverture.
+_Avoid_ : dialogue, popup, formulaire
+
 **Annulation** :
 Le Ctrl+Z d'un participant. Il ne défait que ses propres modifications que personne n'a réécrites depuis.
 _Avoid_ : undo, retour arrière
