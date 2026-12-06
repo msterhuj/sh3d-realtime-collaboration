@@ -21,8 +21,16 @@ Une personne qui édite la maison partagée, hôte ou invité.
 _Avoid_ : utilisateur, collaborateur
 
 **Session** :
-La connexion d'une fenêtre Sweet Home 3D à une maison partagée, de l'arrivée au départ du participant.
+La participation d'une fenêtre Sweet Home 3D à une maison partagée, de l'arrivée au départ du participant ; elle survit aux reconnexions.
 _Avoid_ : connexion, partie
+
+**État complet** :
+Toute la maison partagée telle que l'hôte la tient à un instant de son ordre, envoyée à un invité qui arrive ou se reconnecte.
+_Avoid_ : snapshot, état initial
+
+**Reconnexion** :
+Le retour automatique d'un invité dans sa session après une coupure : il reçoit un nouvel état complet.
+_Avoid_ : reprise, resync
 
 **Opération** :
 Un changement atomique de la maison partagée émis par un participant.
