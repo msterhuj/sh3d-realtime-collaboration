@@ -34,12 +34,6 @@ Une spec v1 implémentable (modèle de synchro, protocole, couverture du modèle
 
 ## Not yet specified
 
-- UX du plugin : menus « Ouvrir au réseau » / « Rejoindre », liste des participants, état de connexion (progression de l'arrivée, « Reconnexion… », abandon), messages d'erreur (version, mot de passe). Signaler une annulation filtrée (ticket 08) ? Signaler, dans une fenêtre de modification ouverte, qu'un autre vient de modifier l'objet (ticket 10) ? Présentation des refus de contenus (ticket 13 : message de l'émetteur, refus d'ouverture avec liste d'objets, départ d'un invité). L'hôte peut-il exclure un participant (vandalisme, budget de la maison épuisé par un seul) ?
-- Stratégie de test automatisée de deux instances Sweet Home 3D (dépend de la stack).
-- Grandes maisons : taille de l'état transmis à l'arrivée, débit des mouvements continus, mémoire de la copie connue et coût de la comparaison (ADR 0005). Garde de géométrie (compter sommets et faces) contre l'OOM des modèles denses, seulement si les tas de 640 Mio à 1 Gio comptent.
-- Installation et distribution du `.sh3p` aux participants.
-- `modified` remis à false par une annulation locale alors que des opérations distantes ne sont pas enregistrées (ticket 07) : SH3D le recalcule à partir de champs privés.
-
 ## Out of scope
 
 - Serveur central auto-hébergé (Docker) : remplacé par l'hôte en v1 ([ADR 0001](../../docs/adr/0001-hote-ouvre-au-reseau.md)). Visé pour une v2, une fois la v1 complète : un serveur qui héberge plusieurs maisons, liste celles qu'on peut rejoindre avec les participants déjà présents, et permet le travail à distance.
@@ -49,3 +43,5 @@ Une spec v1 implémentable (modèle de synchro, protocole, couverture du modèle
 - Verrou d'objet à la sélection et présence des autres (sélection, curseurs) : amélioration après v1.
 - Découverte automatique de l'hôte sur le réseau local.
 - Version Mac App Store de Sweet Home 3D (bac à sable) : seuls les livrables SourceForge sont visés ([ticket 07](issues/07-copie-locale-invite.md)).
+- Tests automatisés de l'interface sur deux instances réelles : en v1, intégration sans interface dans une JVM et checklist manuelle ([ticket 02](issues/02-stack-technique.md)).
+- Garde de géométrie (compter sommets et faces) contre l'`OutOfMemoryError` des modèles denses sur petit tas : l'OOM transitoire est une limite assumée de la v1 ([ticket 14](issues/14-bornes-ressources.md)).
