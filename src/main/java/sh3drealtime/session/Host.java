@@ -1,10 +1,12 @@
 package sh3drealtime.session;
 
 import static sh3drealtime.session.Protocol.ANNOUNCE;
+import static sh3drealtime.session.Protocol.ARRIVED;
 import static sh3drealtime.session.Protocol.AUTH;
 import static sh3drealtime.session.Protocol.BATCH;
 import static sh3drealtime.session.Protocol.CHALLENGE;
 import static sh3drealtime.session.Protocol.CHUNK;
+import static sh3drealtime.session.Protocol.DEPARTED;
 import static sh3drealtime.session.Protocol.HELLO;
 import static sh3drealtime.session.Protocol.HOST_ID;
 import static sh3drealtime.session.Protocol.OPS;
@@ -26,9 +28,12 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Deque;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
@@ -52,13 +57,25 @@ public final class Host {
   private static final long WRONG_PASSWORD_DELAY_MS = 1_000;
   private static final SecureRandom RANDOM = new SecureRandom();
 
+  /** The host's participant id. */
+  public static final int ID = HOST_ID;
+  /** Display names longer are cut. */
+  static final int MAX_NAME = 100;
+
   /** Called on the executor standing in for the EDT. */
   public interface Listener {
     /** Operations of a guest changed the home. */
     void remoteApplied();
+
+    /** A guest was welcomed as {@code name}, unique among the participants. */
+    void arrived(int id, String name);
+
+    /** A welcomed guest's link ended. */
+    void departed(int id, String name, Bye reason);
   }
 
   private final Home home;
+  private final String name;
   private final SyncedHome synced;
   private final Contents contents;
   private final Executor edt;
@@ -68,17 +85,18 @@ public final class Host {
   private final String password;
   private final Ticker ticker;
   /** Welcomed guests, which batches go to. */
-  private final List<Participant> guests = new ArrayList<>();
+  private final List<GuestLink> guests = new ArrayList<>();
   /** Every open connection, welcomed or not. */
-  private final Set<Participant> connected = ConcurrentHashMap.newKeySet();
-  private final Set<Participant> handshaking = ConcurrentHashMap.newKeySet();
+  private final Set<GuestLink> connected = ConcurrentHashMap.newKeySet();
+  private final Set<GuestLink> handshaking = ConcurrentHashMap.newKeySet();
   private final Inbox<Received> inbox;
   private long seq;
   private int lastParticipantId = HOST_ID;
   private volatile boolean closed;
 
   private Host(Home home, UserPreferences preferences, Executor edt, ServerSocket server, Version version,
-      String password, Listener listener) {
+      String name, String password, Listener listener) {
+    this.name = cut(name);
     this.version = version;
     this.password = password;
     this.home = home;
@@ -97,15 +115,35 @@ public final class Host {
 
   /**
    * Opens {@code home} to the network on {@code port} (0 for any free port), for guests of the same {@code version}
-   * who know {@code password}, empty for none. Call on the EDT.
+   * who know {@code password}, empty for none. The host takes part as {@code name}. Call on the EDT.
    */
   public static Host open(Home home, UserPreferences preferences, Executor edt, InetAddress bindAddress, int port,
-      Version version, String password, Listener listener) throws IOException {
-    return new Host(home, preferences, edt, new ServerSocket(port, 50, bindAddress), version, password, listener);
+      Version version, String name, String password, Listener listener) throws IOException {
+    return new Host(home, preferences, edt, new ServerSocket(port, 50, bindAddress), version, name, password,
+        listener);
   }
 
   public int port() {
     return server.getLocalPort();
+  }
+
+  /** Display names by participant id, the host's {@link #ID} first. */
+  public Map<Integer, String> participants() {
+    Map<Integer, String> participants = new TreeMap<>();
+    participants.put(ID, name);
+    for (GuestLink guest : guests) {
+      participants.put(guest.id, guest.name);
+    }
+    return participants;
+  }
+
+  /** Ends the link of guest {@code id} with BYE EXCLUDED. */
+  public void exclude(int id) {
+    for (GuestLink guest : guests) {
+      if (guest.id == id) {
+        guest.connection.bye(Bye.EXCLUDED);
+      }
+    }
   }
 
   /** Says BYE to every guest. Call on the EDT. */
@@ -117,7 +155,7 @@ public final class Host {
     } catch (IOException ignored) {
       // Already closed.
     }
-    for (Participant guest : connected) {
+    for (GuestLink guest : connected) {
       guest.connection.bye(Bye.LEFT);
     }
     synced.close();
@@ -152,8 +190,8 @@ public final class Host {
           socket.close();
           continue;
         }
-        Participant guest =
-            new Participant(contents.new Peer(new Connection(socket, "sh3drealtime-guest", HANDSHAKE_FRAME)));
+        GuestLink guest =
+            new GuestLink(contents.new Peer(new Connection(socket, "sh3drealtime-guest", HANDSHAKE_FRAME)));
         connected.add(guest);
         handshaking.add(guest);
         guest.connection.start(new Connection.Handler() {
@@ -172,7 +210,7 @@ public final class Host {
           public void onClosed(Bye reason) {
             connected.remove(guest);
             handshaking.remove(guest);
-            edt.execute(() -> guests.remove(guest));
+            edt.execute(() -> departed(guest, reason));
           }
         });
         Connection.TIMER.schedule(() -> {
@@ -187,7 +225,7 @@ public final class Host {
   }
 
   /** On the guest's reader thread: HELLO, then AUTH, then the guest is welcomed on the EDT. */
-  private void handshake(Participant guest, byte[] frame) {
+  private void handshake(GuestLink guest, byte[] frame) {
     try {
       DataInputStream in = Protocol.read(frame);
       int tag = in.readUnsignedByte();
@@ -200,7 +238,7 @@ public final class Host {
           }), Bye.LOST);
           return;
         }
-        guest.name = in.readUTF();
+        guest.name = cut(in.readUTF());
         in.readInt();
         guest.nonce = new byte[32];
         RANDOM.nextBytes(guest.nonce);
@@ -232,7 +270,7 @@ public final class Host {
     }
     List<Received> run = new ArrayList<>();
     for (Received received : frames) {
-      Participant guest = received.guest;
+      GuestLink guest = received.guest;
       try {
         DataInputStream in = Protocol.read(received.frame);
         int tag = in.readUnsignedByte();
@@ -258,7 +296,7 @@ public final class Host {
     apply(run);
   }
 
-  private void receiveChunk(Participant guest, byte[] frame) {
+  private void receiveChunk(GuestLink guest, byte[] frame) {
     try {
       DataInputStream in = Protocol.read(frame);
       in.readUnsignedByte();
@@ -274,7 +312,7 @@ public final class Host {
       return;
     }
     List<Received> run = new ArrayList<>();
-    for (Participant guest : guests) {
+    for (GuestLink guest : guests) {
       try {
         while (!guest.waiting.isEmpty() && contents.resolve(guest.peer, guest.waiting.peek().ops)) {
           run.add(guest.waiting.remove());
@@ -330,7 +368,7 @@ public final class Host {
    * Sends the full state between two batches, so that the batches of seq > S follow it on the same link. Runs in an
    * EDT task of its own, hence between two drains of the inbox.
    */
-  private void welcome(Participant guest) {
+  private void welcome(GuestLink guest) {
     if (!connected.contains(guest)) {
       return;
     }
@@ -340,7 +378,21 @@ public final class Host {
     }
     flush();
     guest.id = ++lastParticipantId;
+    Collection<String> taken = participants().values();
+    String name = guest.name;
+    for (int i = 2; taken.contains(name); i++) {
+      name = guest.name + " (" + i + ")";
+    }
+    guest.name = name;
+    byte[] arrived = arrived(guest.id, guest.name);
+    for (GuestLink other : guests) {
+      other.connection.send(arrived);
+    }
     guest.connection.send(Protocol.frame(WELCOME, out -> out.writeInt(guest.id)));
+    for (Map.Entry<Integer, String> participant : participants().entrySet()) {
+      guest.connection.send(arrived(participant.getKey(), participant.getValue()));
+    }
+    guest.connection.send(arrived);
     List<Op> state = synced.fullState();
     String fileName = home.getName() == null ? "" : new File(home.getName()).getName().replaceFirst("(?i)\\.sh3d$", "");
     contents.send(guest.peer, state, Protocol.frame(STATE, out -> {
@@ -349,6 +401,32 @@ public final class Host {
       Codec.writeOps(out, state);
     }));
     guests.add(guest);
+    listener.arrived(guest.id, guest.name);
+  }
+
+  /** Tells the other guests that a welcomed guest left. */
+  private void departed(GuestLink guest, Bye reason) {
+    if (guests.remove(guest) && !closed) {
+      byte[] frame = Protocol.frame(DEPARTED, out -> {
+        out.writeInt(guest.id);
+        out.writeByte(reason.ordinal());
+      });
+      for (GuestLink other : guests) {
+        other.connection.send(frame);
+      }
+      listener.departed(guest.id, guest.name, reason);
+    }
+  }
+
+  private static byte[] arrived(int id, String name) {
+    return Protocol.frame(ARRIVED, out -> {
+      out.writeInt(id);
+      out.writeUTF(name);
+    });
+  }
+
+  private static String cut(String name) {
+    return name.length() > MAX_NAME ? name.substring(0, MAX_NAME) : name;
   }
 
   private void flush() {
@@ -369,24 +447,24 @@ public final class Host {
       out.writeLong(opId);
       Codec.writeOps(out, ops);
     });
-    for (Participant guest : guests) {
+    for (GuestLink guest : guests) {
       contents.send(guest.peer, ops, frame);
     }
   }
 
   private static final class Received {
-    final Participant guest;
+    final GuestLink guest;
     final byte[] frame;
     long opId;
     List<Op> ops;
 
-    Received(Participant guest, byte[] frame) {
+    Received(GuestLink guest, byte[] frame) {
       this.guest = guest;
       this.frame = frame;
     }
   }
 
-  private static final class Participant {
+  private static final class GuestLink {
     final Contents.Peer peer;
     final Connection connection;
     /** Operations received after one that waits for a content, in arrival order. */
@@ -397,7 +475,7 @@ public final class Host {
     int id = HOST_ID;
     String name;
 
-    Participant(Contents.Peer peer) {
+    GuestLink(Contents.Peer peer) {
       this.peer = peer;
       this.connection = peer.connection;
     }

@@ -3,6 +3,7 @@ package sh3drealtime;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
@@ -53,6 +54,7 @@ import javax.swing.JMenu;
 import javax.swing.JMenuBar;
 import javax.swing.JMenuItem;
 import javax.swing.JOptionPane;
+import javax.swing.JRootPane;
 import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import org.junit.jupiter.api.AfterAll;
@@ -175,7 +177,7 @@ class SessionWindowsTest {
     hostHome.addPieceOfFurniture(chair);
     open(hostHome);
 
-    int port = onEdt(() -> plugin(hostHome).openToNetwork(0, ""));
+    int port = onEdt(() -> plugin(hostHome).openToNetwork(0, "Alice", ""));
     onEdt(() -> {
       plugin(hostHome).join(InetSocketAddress.createUnresolved("127.0.0.1", port), "Bob", "");
       return null;
@@ -265,7 +267,7 @@ class SessionWindowsTest {
 
     File copy = new File(onEdt(guestHome::getName));
     assertEquals(new File(System.getProperty("user.home"), "Sweet Home 3D Realtime"), copy.getParentFile());
-    assertTrue(copy.getName().matches("Villa \\d{4}-\\d\\d-\\d\\d \\d\\dh\\d\\d\\.sh3d"), copy.getName());
+    assertTrue(copy.getName().matches("Villa \\d{4}-\\d\\d-\\d\\d \\d\\dh\\d\\d( \\(\\d+\\))?\\.sh3d"), copy.getName());
     assertEquals(copy.getPath(), onEdt(() -> preferences.getRecentHomes().get(0)));
     await(() -> copy.length() > 0);
     assertEquals(1, read(copy.getPath()).getFurniture().size());
@@ -279,14 +281,106 @@ class SessionWindowsTest {
 
     onEdt(() -> {
       piece(guestHome).setX(555);
-      sessionItem(guestHome, 2).doClick();
       return null;
     });
+    SwingUtilities.invokeLater(() -> sessionItem(guestHome, 2).doClick());
+    assertTrue(answer(JOptionPane.YES_OPTION).contains(name), "names the local copy");
 
     await(() -> savedX(name) == 555);
     assertEquals(name, onEdt(guestHome::getName));
     assertFalse(onEdt(() -> sessionItem(guestHome, 2).isEnabled()), "Leave session after the session");
     assertNull(onEdt(() -> plugin(guestHome).localCopy));
+    assertNull(onEdt(() -> bar(guestHome)), "bar after the session");
+  }
+
+  @Test
+  void theSessionBarShowsTheRoleAndTheLocalCopyOnlyDuringTheSession() throws Exception {
+    Home hostHome = open(new Home());
+    assertNull(onEdt(() -> bar(hostHome)), "bar outside a session");
+
+    int port = onEdt(() -> plugin(hostHome).openToNetwork(0, "Alice", ""));
+    assertEquals("Host · 1 participant", onEdt(() -> bar(hostHome).role.getText()));
+    assertSame(onEdt(() -> ((JRootPane) frames.get(hostHome).getHomeController().getView()).getContentPane()),
+        onEdt(() -> bar(hostHome).getParent()), "in the content pane of the HomePane");
+
+    Home guestHome = join(hostHome, port, "Bob");
+    await(() -> bar(hostHome).role.getText().equals("Host · 2 participants"));
+    assertEquals("Bob joined", onEdt(() -> bar(hostHome).signal.getText()));
+    await(() -> bar(guestHome) != null);
+    assertEquals("Guest of Alice · connected", onEdt(() -> bar(guestHome).role.getText()));
+    assertEquals(onEdt(guestHome::getName), onEdt(() -> bar(guestHome).localCopy.getText()));
+    assertTrue(onEdt(() -> bar(hostHome).localCopy.getText().isEmpty()), "no local copy at the host");
+
+    SwingUtilities.invokeLater(() -> sessionItem(hostHome, 0).doClick());
+    assertTrue(answer(JOptionPane.NO_OPTION).contains("1 guest"), "asks before closing with a guest");
+    assertEquals("Close to network", onEdt(() -> sessionItem(hostHome, 0).getText()));
+    SwingUtilities.invokeLater(() -> sessionItem(hostHome, 0).doClick());
+    answer(JOptionPane.YES_OPTION);
+
+    assertNull(onEdt(() -> bar(hostHome)), "host bar after closing");
+    String ended = answer(JOptionPane.OK_OPTION);
+    assertTrue(ended.contains("The host closed the shared home") && ended.contains(onEdt(guestHome::getName)), ended);
+    assertNull(onEdt(() -> bar(guestHome)), "guest bar after the session");
+  }
+
+  @Test
+  void theSessionWindowListsTheParticipantsThenTheLog() throws Exception {
+    Home hostHome = open(new Home());
+    int port = onEdt(() -> plugin(hostHome).openToNetwork(0, "Alice", ""));
+    join(hostHome, port, "Bob");
+    Home secondBob = join(hostHome, port, "Bob");
+    await(() -> bar(secondBob) != null);
+
+    onEdt(() -> {
+      bar(secondBob).button.doClick();
+      return null;
+    });
+
+    SessionWindow window = onEdt(() -> bar(secondBob).window);
+    assertTrue(onEdt(window::isShowing));
+    assertFalse(onEdt(window::isModal));
+    assertEquals(Arrays.asList("Alice (host)", "Bob", "Bob (2) (you)"), onEdt(window::participantLabels));
+    assertFalse(onEdt(() -> window.exclude.isVisible()), "Exclude at a guest");
+    String joined = "Joined Alice at 127.0.0.1:" + port;
+    assertTrue(onEdt(() -> window.log.text()).contains(joined), onEdt(() -> window.log.text()));
+    File logFile = onEdt(() -> window.log.file());
+    assertEquals(new File(new File(System.getProperty("user.home"), "Sweet Home 3D Realtime"), "Journaux"),
+        logFile.getParentFile());
+    assertEquals(new File(onEdt(secondBob::getName)).getName().replace(".sh3d", ".log"), logFile.getName());
+    assertTrue(new String(Files.readAllBytes(logFile.toPath()), "UTF-8").contains(joined));
+
+    onEdt(() -> {
+      bar(secondBob).button.doClick();
+      return null;
+    });
+    assertSame(window, onEdt(() -> bar(secondBob).window));
+  }
+
+  @Test
+  void theHostExcludesAGuestAfterConfirmationAndTheGuestKeepsItsWindow() throws Exception {
+    Home[] homes = hostAndGuest();
+    Home hostHome = homes[0];
+    Home guestHome = homes[1];
+    await(() -> bar(guestHome) != null);
+    String copy = onEdt(guestHome::getName);
+    SessionWindow window = onEdt(() -> {
+      bar(hostHome).button.doClick();
+      return bar(hostHome).window;
+    });
+    assertEquals(Arrays.asList("Alice (host, you)", "Bob"), onEdt(window::participantLabels));
+
+    SwingUtilities.invokeLater(() -> {
+      window.participants.setSelectedIndex(1);
+      window.exclude.doClick();
+    });
+    assertTrue(answer(JOptionPane.YES_OPTION).contains("Bob"), "names who is excluded");
+
+    String ended = answer(JOptionPane.OK_OPTION);
+    assertTrue(ended.contains("excluded you") && ended.contains(copy), ended);
+    assertEquals(2, onEdt(() -> application.getHomes().size()));
+    assertFalse(onEdt(() -> sessionItem(guestHome, 2).isEnabled()), "Leave session after an exclusion");
+    await(() -> window.log.text().contains("Bob was excluded"));
+    assertEquals(Arrays.asList("Alice (host, you)"), onEdt(window::participantLabels));
   }
 
   @Test
@@ -325,7 +419,7 @@ class SessionWindowsTest {
   @Test
   void aWrongPasswordClosesTheNewWindowAndReopensTheJoinDialogWithAMessage() throws Exception {
     Home hostHome = open(new Home());
-    int port = onEdt(() -> plugin(hostHome).openToNetwork(0, "s3cret"));
+    int port = onEdt(() -> plugin(hostHome).openToNetwork(0, "Alice", "s3cret"));
 
     onEdt(() -> {
       plugin(hostHome).join(InetSocketAddress.createUnresolved("127.0.0.1", port), "Bob", "secret");
@@ -337,13 +431,51 @@ class SessionWindowsTest {
     assertEquals("Wrong password for 127.0.0.1:" + port + ".", message.get());
   }
 
+  /** Joins the home of {@code hostHome} as {@code name} and returns the new window's home, once it received it. */
+  private Home join(Home hostHome, int port, String name) throws Exception {
+    int windows = onEdt(() -> application.getHomes().size());
+    onEdt(() -> {
+      plugin(hostHome).join(InetSocketAddress.createUnresolved("127.0.0.1", port), name, "");
+      return null;
+    });
+    await(() -> application.getHomes().size() == windows + 1);
+    Home home = onEdt(() -> application.getHomes().get(windows));
+    await(() -> plugin(home).localCopy != null);
+    return home;
+  }
+
+  private SessionBar bar(Home home) {
+    return find(frame(home).getContentPane(), SessionBar.class);
+  }
+
+  /**
+   * Waits for a dialog showing a message, answers it with {@code value} and returns its message, or the text it
+   * shows above its fields.
+   */
+  private String answer(Object value) throws Exception {
+    AtomicReference<String> message = new AtomicReference<>();
+    await(() -> {
+      for (Window window : Window.getWindows()) {
+        JOptionPane pane = window instanceof JDialog && window.isShowing() ? find(window, JOptionPane.class) : null;
+        if (pane != null) {
+          message.set(pane.getMessage() instanceof String ? (String) pane.getMessage()
+              : find(window, JTextArea.class).getText());
+          pane.setValue(value);
+          return true;
+        }
+      }
+      return false;
+    });
+    return message.get();
+  }
+
   /** A host window of Villa.sh3d with one piece, open to the network, and a guest window that received it. */
   private Home[] hostAndGuest() throws Exception {
     Home hostHome = new Home();
     hostHome.addPieceOfFurniture(newPiece());
     hostHome.setName(new File(System.getProperty("java.io.tmpdir"), "Villa.sh3d").getPath());
     open(hostHome);
-    int port = onEdt(() -> plugin(hostHome).openToNetwork(0, ""));
+    int port = onEdt(() -> plugin(hostHome).openToNetwork(0, "Alice", ""));
     onEdt(() -> {
       plugin(hostHome).join(InetSocketAddress.createUnresolved("127.0.0.1", port), "Bob", "");
       return null;

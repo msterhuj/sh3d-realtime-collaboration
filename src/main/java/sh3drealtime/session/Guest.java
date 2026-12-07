@@ -1,10 +1,12 @@
 package sh3drealtime.session;
 
 import static sh3drealtime.session.Protocol.ANNOUNCE;
+import static sh3drealtime.session.Protocol.ARRIVED;
 import static sh3drealtime.session.Protocol.AUTH;
 import static sh3drealtime.session.Protocol.BATCH;
 import static sh3drealtime.session.Protocol.CHALLENGE;
 import static sh3drealtime.session.Protocol.CHUNK;
+import static sh3drealtime.session.Protocol.DEPARTED;
 import static sh3drealtime.session.Protocol.HELLO;
 import static sh3drealtime.session.Protocol.OPS;
 import static sh3drealtime.session.Protocol.REFUSAL;
@@ -25,6 +27,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.Executor;
 import sh3drealtime.sync.Codec;
 import sh3drealtime.sync.Op;
@@ -55,6 +59,12 @@ public final class Guest {
 
     /** Operations of others, a refusal or the full state changed the home. */
     void remoteApplied();
+
+    /** Another guest arrived after {@link #joined}. */
+    void arrived(int id, String name);
+
+    /** Another guest's link ended, after {@link #joined}. */
+    void departed(int id, String name, Bye reason);
   }
 
   private final SyncedHome synced;
@@ -66,6 +76,8 @@ public final class Guest {
   private final Deque<Received> waiting = new ArrayDeque<>();
   private final Ticker ticker;
   private final String password;
+  /** Display names by participant id, as the host told them. */
+  private final Map<Integer, String> participants = new TreeMap<>();
   private int participantId;
   private long lastOpId;
   private long lastSeq = -1;
@@ -142,6 +154,16 @@ public final class Guest {
     synced.close();
   }
 
+  /** This guest's participant id, 0 until welcomed. */
+  public int id() {
+    return participantId;
+  }
+
+  /** Display names by participant id, the host's {@link Host#ID} first. */
+  public Map<Integer, String> participants() {
+    return new TreeMap<>(participants);
+  }
+
   long lastSeq() {
     return lastSeq;
   }
@@ -187,6 +209,20 @@ public final class Guest {
         } else if (tag == REFUSAL && stateReceived) {
           long opId = in.readLong();
           waiting.add(new Received(tag, 0, 0, opId, Codec.readOps(in)));
+        } else if (tag == ARRIVED && participantId != 0) {
+          int id = in.readInt();
+          String name = in.readUTF();
+          participants.put(id, name);
+          if (joined) {
+            listener.arrived(id, name);
+          }
+        } else if (tag == DEPARTED && participantId != 0) {
+          int id = in.readInt();
+          Bye reason = Bye.of(in.readUnsignedByte());
+          String name = participants.remove(id);
+          if (name != null && joined) {
+            listener.departed(id, name, reason);
+          }
         } else if (tag == ANNOUNCE && participantId != 0) {
           contents.receiveAnnounce(host, in);
         } else if (tag == REQUEST && joined) {

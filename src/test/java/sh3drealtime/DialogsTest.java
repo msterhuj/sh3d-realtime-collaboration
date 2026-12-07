@@ -13,6 +13,7 @@ import java.net.InetSocketAddress;
 import java.util.Arrays;
 import java.util.Properties;
 import org.junit.jupiter.api.Test;
+import sh3drealtime.session.Bye;
 
 class DialogsTest {
   @Test
@@ -25,6 +26,10 @@ class DialogsTest {
     Properties english = load("Messages.properties");
     Properties french = load("Messages_fr.properties");
     assertEquals(english.keySet(), french.keySet());
+    for (Bye reason : Bye.values()) {
+      assertTrue(english.containsKey("end." + reason), "end." + reason);
+      assertTrue(english.containsKey("departed." + reason), "departed." + reason);
+    }
   }
 
   private static Dialogs dialogs(String language) {

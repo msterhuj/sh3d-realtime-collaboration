@@ -22,7 +22,7 @@ import javax.swing.filechooser.FileSystemView;
  */
 final class LocalCopy {
   private static final int PERIOD_MS = 5 * 60_000;
-  private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH'h'mm");
+  static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH'h'mm");
 
   private final Home home;
   private final HomeRecorder recorder;
