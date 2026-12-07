@@ -1,0 +1,103 @@
+name: Sweet Home 3D compatibility
+
+on:
+  pull_request:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Sweet Home 3D version to try, as named on SourceForge (e.g. 7.6.1)
+        required: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  versions:
+    runs-on: ubuntu-latest
+    outputs:
+      all: ${{ steps.list.outputs.all }}
+      new: ${{ steps.list.outputs.new }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: list
+        env:
+          INPUT: ${{ inputs.version }}
+        run: |
+          version='[0-9]+(\.[0-9]+)*'
+          if [ -n "$INPUT" ] && ! grep -qxE "$version" <<<"$INPUT"; then
+            echo "::error::Invalid version: $INPUT"
+            exit 1
+          fi
+          latest=$(curl -sfL --retry 3 'https://sourceforge.net/projects/sweethome3d/rss?path=/SweetHome3D' \
+            | grep -oE "SweetHome3D-$version-macosx\.dmg" | sed -E 's/^SweetHome3D-(.*)-macosx\.dmg$/\1/' | sort -uV | tail -1)
+          echo "Latest on SourceForge: $latest"
+          new=
+          for v in "$latest" "$INPUT"; do
+            if [ -n "$v" ] && ! grep -qxF "$v" sh3d-versions.txt; then
+              new=$v
+            fi
+          done
+          echo "new=$new" >>"$GITHUB_OUTPUT"
+          echo "all=$(printf '%s\n' "$latest" "$INPUT" | cat sh3d-versions.txt - | grep . | sort -uV | jq -Rnc '[inputs]')" >>"$GITHUB_OUTPUT"
+
+  test:
+    needs: versions
+    name: Sweet Home 3D ${{ matrix.version }}
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ${{ fromJSON(needs.versions.outputs.all) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      # SourceForge publishes no checksum for the dmg.
+      - name: Mount Sweet Home 3D
+        env:
+          V: ${{ matrix.version }}
+        run: |
+          curl -sfL --retry 3 -o "$RUNNER_TEMP/sh3d.dmg" \
+            "https://downloads.sourceforge.net/project/sweethome3d/SweetHome3D/SweetHome3D-$V/SweetHome3D-$V-macosx.dmg"
+          hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/sh3d" "$RUNNER_TEMP/sh3d.dmg"
+      - run: ./gradlew test -Psh3dJars="$RUNNER_TEMP/sh3d/Sweet Home 3D.app/Contents/app"
+
+  report:
+    needs: [versions, test]
+    if: always() && github.event_name != 'pull_request' && needs.versions.outputs.new != ''
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          V: ${{ needs.versions.outputs.new }}
+        run: |
+          conclusion=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" \
+            --jq ".jobs[] | select(.name == \"Sweet Home 3D $V\") | .conclusion")
+          if [ "$conclusion" = success ]; then result='tests pass'; else result='tests fail'; fi
+          title="Sweet Home 3D $V: $result"
+          body="Sweet Home 3D $V is not in \`sh3d-versions.txt\`: [$result]($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID).
+          If the tests pass, add the version to \`sh3d-versions.txt\` and to the README."
+          issue=$(gh issue list --state open --search "\"Sweet Home 3D $V\" in:title" --json number,title \
+            --jq "[.[] | select(.title | startswith(\"Sweet Home 3D $V:\"))][0].number // empty")
+          if [ -n "$issue" ]; then
+            gh issue edit "$issue" --title "$title" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi

@@ -8,8 +8,19 @@ Pas de serveur à installer : le participant qui possède le `.sh3d` (l'**hôte*
 
 ## Prérequis
 
-- Sweet Home 3D 7.5 ou 7.6.1, Java 8 ou plus récent. La version Mac App Store n'est pas prise en charge.
+- Une [version testée](#versions-de-sweet-home-3d) de Sweet Home 3D, Java 8 ou plus récent. La version Mac App Store n'est pas prise en charge.
 - Tous les participants utilisent la même version du plugin. Une version de plugin ou un format de fichier Sweet Home 3D différent est refusé à la connexion, avec les deux versions et l'adresse de la page des releases.
+
+## Versions de Sweet Home 3D
+
+| Version | Tests automatisés | [Checklist manuelle](docs/manual-checklist.md) (en anglais) |
+|---|---|---|
+| 7.5 | oui | pas encore passée |
+| 7.6.1 | oui | pas encore passée |
+
+Le workflow [Sweet Home 3D compatibility](.github/workflows/compat.yml) installe sous macOS chaque version listée dans [`sh3d-versions.txt`](sh3d-versions.txt) et y lance tous les tests, à chaque pull request et chaque semaine.
+
+Il teste aussi la dernière version publiée sur SourceForge si elle n'est pas dans la liste. Chaque semaine, il ouvre alors, ou met à jour, une issue « Sweet Home 3D <version>: tests pass » (ou « tests fail ») avec le lien des résultats. Si les tests réussissent, ajouter la version à `sh3d-versions.txt` et à ce tableau. Pour essayer une version à la main : **Actions > Sweet Home 3D compatibility > Run workflow**, en indiquant la version.
 
 ## Installation
 
@@ -67,7 +78,7 @@ Ne pas dépasser la mémoire physique de la machine. Ces réglages viennent de l
 ## Développement
 
 - `./gradlew build` compile, teste et produit `build/libs/RealTimeCollaboration-<version>.sh3p`. Certains tests ouvrent une fenêtre Sweet Home 3D : il faut un écran (`xvfb-run` sous Linux sans écran), sinon ils sont ignorés.
-- `./gradlew test -Psh3dJars=<dossier> --tests sh3drealtime.ActionRewiringTest` rejoue le test d'intégration contre les jars d'un Sweet Home 3D installé, par exemple la 7.6.1 (`Contents/app` de l'application sous macOS), dont aucun jar n'est publié.
+- `./gradlew test -Psh3dJars=<dossier>` lance les tests contre tous les jars d'un Sweet Home 3D installé (`Contents/app` de l'application sous macOS), utile pour les versions dont aucun jar n'est publié.
 - `./gradlew runTwoInstances` lance deux Sweet Home 3D isolés avec le plugin ; `-Psh3d=<exécutable>` pour un Sweet Home 3D installé.
 - Publier une release : pousser un tag `v<version>`, où `<version>` est celle de `src/main/resources/ApplicationPlugin.properties`.
 - [Checklist manuelle de l'interface](docs/manual-checklist.md) (en anglais), à passer avant une release.

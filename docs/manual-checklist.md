@@ -8,7 +8,7 @@ A release goes through all three. Each pass runs all the checks, plus its own.
 
 ### Two instances on one computer
 
-`./gradlew runTwoInstances`: Sweet Home 3D 7.5 (jar), then `-Psh3d=<executable>` for an installed Sweet Home 3D 7.6.1. One opens to the network, the other joins `127.0.0.1`.
+`./gradlew runTwoInstances`: Sweet Home 3D 7.5 (jar), then, with `-Psh3d=<executable>`, each other installed [tested version](../README.md#sweet-home-3d-versions). One opens to the network, the other joins `127.0.0.1`.
 
 ### Two real computers
 

@@ -8,8 +8,19 @@ No server to install: the participant who owns the `.sh3d` (the **host**) opens 
 
 ## Requirements
 
-- Sweet Home 3D 7.5 or 7.6.1, Java 8 or later. The Mac App Store version is not supported.
+- A [tested version](#sweet-home-3d-versions) of Sweet Home 3D, Java 8 or later. The Mac App Store version is not supported.
 - All participants use the same plug-in version. A different plug-in version or Sweet Home 3D file format is refused on connection, with both versions and the address of the releases page.
+
+## Sweet Home 3D versions
+
+| Version | Automated tests | [Manual checklist](docs/manual-checklist.md) |
+|---|---|---|
+| 7.5 | yes | not passed yet |
+| 7.6.1 | yes | not passed yet |
+
+The [Sweet Home 3D compatibility](.github/workflows/compat.yml) workflow installs each version listed in [`sh3d-versions.txt`](sh3d-versions.txt) on macOS and runs all the tests against it, on every pull request and every week.
+
+It also tests the latest version published on SourceForge when it isn't listed. Every week it then opens, or updates, an issue "Sweet Home 3D <version>: tests pass" (or "tests fail") linking to the results. If the tests pass, add the version to `sh3d-versions.txt` and to this table. To try a version by hand: **Actions > Sweet Home 3D compatibility > Run workflow**, with the version.
 
 ## Installation
 
@@ -67,7 +78,7 @@ Don't go beyond the computer's physical memory. These settings come from the [Sw
 ## Development
 
 - `./gradlew build` compiles, tests and produces `build/libs/RealTimeCollaboration-<version>.sh3p`. Some tests open a Sweet Home 3D window: they need a display (`xvfb-run` on headless Linux), otherwise they are skipped.
-- `./gradlew test -Psh3dJars=<folder> --tests sh3drealtime.ActionRewiringTest` replays the integration test against the jars of an installed Sweet Home 3D, for example 7.6.1 (the application's `Contents/app` on macOS), whose jars are not published.
+- `./gradlew test -Psh3dJars=<folder>` runs the tests against all the jars of an installed Sweet Home 3D (the application's `Contents/app` on macOS), useful for versions with no published jar.
 - `./gradlew runTwoInstances` launches two isolated Sweet Home 3D instances with the plug-in; `-Psh3d=<executable>` for an installed Sweet Home 3D.
 - Publishing a release: push a `v<version>` tag, where `<version>` is the one in `src/main/resources/ApplicationPlugin.properties`.
 - [Manual UI checklist](docs/manual-checklist.md), to go through before a release.
