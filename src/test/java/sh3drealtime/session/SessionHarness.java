@@ -82,6 +82,11 @@ final class SessionHarness implements AutoCloseable {
               public void departed(int id, String name, Bye reason) {
                 host.presence.add("departed " + id + " " + name + " " + reason);
               }
+
+              @Override
+              public void contentsRefused(List<RefusedContent> refused) {
+                host.withdrawn(refused);
+              }
             });
       } catch (IOException e) {
         throw new UncheckedIOException(e);
@@ -195,6 +200,11 @@ final class SessionHarness implements AutoCloseable {
               public void departed(int id, String name, Bye reason) {
                 guest.presence.add("departed " + id + " " + name + " " + reason);
               }
+
+              @Override
+              public void contentsRefused(List<RefusedContent> refused) {
+                guest.withdrawn(refused);
+              }
             });
       } catch (IOException e) {
         throw new UncheckedIOException(e);
@@ -230,6 +240,25 @@ final class SessionHarness implements AutoCloseable {
 
   void exclude(int guestId) throws Exception {
     host.edit(home -> hostSession.exclude(guestId));
+  }
+
+  /** Lowers the budget of the shared home. */
+  void limitHostBudget(long maxBytes, int maxContents) throws Exception {
+    host.edit(home -> {
+      hostSession.budget().maxBytes = maxBytes;
+      hostSession.budget().maxContents = maxContents;
+    });
+  }
+
+  /** Makes {@code participant} send its contents unchecked, like a modified plug-in. */
+  void stopCheckingOwnContents(Participant participant) throws Exception {
+    participant.edit(home -> {
+      if (participant == host) {
+        hostSession.checksOwn(false);
+      } else {
+        participant.guestSession.checksOwn(false);
+      }
+    });
   }
 
   /** Number of batches the host has ordered so far. */
@@ -315,7 +344,7 @@ final class SessionHarness implements AutoCloseable {
     final Home home = new Home();
     final UserPreferences preferences;
     final ExecutorService executor;
-    /** Arrival, reconnection and end notifications of a guest, in order; touched on its executor only. */
+    /** Arrival, reconnection and end notifications of a guest, and own changes withdrawn, in order; on its executor. */
     final List<String> events = new ArrayList<>();
     /** Arrivals and departures of others told to this participant, in order; touched on its executor only. */
     final List<String> presence = new ArrayList<>();
@@ -337,6 +366,15 @@ final class SessionHarness implements AutoCloseable {
       this.preferences = new TestPreferences(catalogFolder);
     }
 
+    /** Notes own additions taken back, as {@code withdrawn <reason> <name>}. */
+    private void withdrawn(List<RefusedContent> refused) {
+      for (RefusedContent refusal : refused) {
+        events.add("withdrawn " + refusal.refusal.reason + " "
+            + (refusal.object instanceof HomePieceOfFurniture ? ((HomePieceOfFurniture) refusal.object).getName()
+                : refusal.object.getClass().getSimpleName()));
+      }
+    }
+
     /** Waits until this guest has had {@code count} notifications, and returns them all. */
     List<String> awaitEvents(int count) throws Exception {
       return await(events, count);
@@ -350,6 +388,11 @@ final class SessionHarness implements AutoCloseable {
     /** This guest's participant id. */
     int id() throws Exception {
       return call(home -> guestSession.id());
+    }
+
+    /** The seq of the last batch this guest handled. */
+    long lastSeq() throws Exception {
+      return call(home -> guestSession.lastSeq());
     }
 
     /** Participant ids and names as this guest knows them. */

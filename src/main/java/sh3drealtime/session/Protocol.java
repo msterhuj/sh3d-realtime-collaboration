@@ -32,7 +32,10 @@ final class Protocol {
   static final int CHALLENGE = 10;
   /** Guest → host: HMAC-SHA256(password, nonce). */
   static final int AUTH = 11;
-  /** Either way, then closes: {@link Bye} ordinal. */
+  /**
+   * Either way, then closes: {@link Bye} ordinal; for {@link Bye#CONTENT_REFUSED}, followed by the fields of
+   * CONTENT_REFUSED.
+   */
   static final int BYE = 12;
   /** Host → guest: participant id, shared home id (drawn at each opening to the network). */
   static final int WELCOME = 2;
@@ -62,6 +65,11 @@ final class Protocol {
   static final int DEPARTED = 14;
   /** Host → all, every {@value #FINGERPRINT_MS} ms when nothing waits: seq, hash of the shared home at that seq. */
   static final int FINGERPRINT = 15;
+  /**
+   * Host → sender of an announced content it refuses, before refusing each operation using it: SHA-1, then the
+   * refusal: reason name, entry or absent, measured value, limit, reference or absent.
+   */
+  static final int CONTENT_REFUSED = 16;
 
   static final int HOST_ID = 0;
 

@@ -25,11 +25,14 @@ import java.util.function.IntConsumer;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JOptionPane;
+import javax.swing.JProgressBar;
 import javax.swing.JRootPane;
 import javax.swing.SwingUtilities;
 import sh3drealtime.session.Bye;
 import sh3drealtime.session.Guest;
 import sh3drealtime.session.Host;
+import sh3drealtime.session.Opening;
+import sh3drealtime.session.RefusedContent;
 import sh3drealtime.session.Version;
 
 /**
@@ -149,6 +152,11 @@ public class RealtimePlugin extends Plugin {
           public void departed(int id, String name, Bye reason) {
             presence(dialogs.text("departed." + reason, name));
           }
+
+          @Override
+          public void contentsRefused(List<RefusedContent> refused) {
+            showRefusals(refused);
+          }
         });
     String home = getHome().getName() == null ? dialogs.text("sharedHome")
         : new File(getHome().getName()).getName().replaceFirst("(?i)\\.sh3d$", "");
@@ -178,7 +186,19 @@ public class RealtimePlugin extends Plugin {
   private void askOpen() {
     Settings settings = settings();
     String error = null;
+    boolean checked = false;
     while (dialogs.askOpen(window(), settings, error)) {
+      if (!checked) {
+        List<RefusedContent> refused = checkContents();
+        if (refused == null) {
+          return;
+        }
+        if (!refused.isEmpty()) {
+          dialogs.showOpeningRefused(window(), refused);
+          return;
+        }
+        checked = true;
+      }
       try {
         openToNetwork(settings.port, settings.name, settings.password);
       } catch (IOException e) {
@@ -189,6 +209,63 @@ public class RealtimePlugin extends Plugin {
       dialogs.showAddresses(window(), host.port());
       return;
     }
+  }
+
+  /**
+   * Checks every content of the home behind a modal progress dialog, which keeps the home from changing meanwhile.
+   *
+   * @return the objects of the content refused, empty if none, or null if the contents could not be read
+   */
+  private List<RefusedContent> checkContents() {
+    Opening opening = new Opening(getHome(), getUserPreferences());
+    JProgressBar bar = new JProgressBar();
+    JOptionPane pane = new JOptionPane(new Object[] {dialogs.text("checkingContents"), bar},
+        JOptionPane.INFORMATION_MESSAGE, JOptionPane.DEFAULT_OPTION, null, new Object[0]);
+    JDialog dialog = pane.createDialog(window(), dialogs.text("openTitle"));
+    dialog.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
+    Object[] result = new Object[1];
+    Thread check = new Thread(() -> {
+      Object outcome;
+      try {
+        outcome = opening.check((done, total) -> EventQueue.invokeLater(() -> {
+          bar.setMaximum(total);
+          bar.setValue(done);
+        }));
+      } catch (IOException | RuntimeException e) {
+        outcome = e;
+      }
+      Object checkedOutcome = outcome;
+      EventQueue.invokeLater(() -> {
+        result[0] = checkedOutcome;
+        dialog.dispose();
+      });
+    }, "sh3drealtime-opening");
+    check.setDaemon(true);
+    check.start();
+    // Modal: returns once the check, posted after it on the EDT, disposes it.
+    dialog.setVisible(true);
+    if (result[0] instanceof Exception) {
+      dialogs.showMessage(window(), dialogs.text("contentsUnreadable", ((Exception) result[0]).getLocalizedMessage()));
+      return null;
+    }
+    @SuppressWarnings("unchecked")
+    List<RefusedContent> refused = (List<RefusedContent>) result[0];
+    return refused;
+  }
+
+  /**
+   * Logs own additions taken back, then lists them in a dialog, outside of the session's EDT task: a modal dialog's
+   * nested loop must not interleave with it.
+   */
+  private void showRefusals(List<RefusedContent> refused) {
+    for (RefusedContent refusal : refused) {
+      log(SessionLog.Severity.WARNING, dialogs.describeRefusal(refusal));
+    }
+    EventQueue.invokeLater(() -> {
+      if (!destroyed) {
+        dialogs.showRefusals(window(), refused);
+      }
+    });
   }
 
   private void closeToNetwork() {
@@ -319,6 +396,11 @@ public class RealtimePlugin extends Plugin {
       @Override
       public void departed(int id, String name, Bye reason) {
         presence(dialogs.text("departed." + reason, name));
+      }
+
+      @Override
+      public void contentsRefused(List<RefusedContent> refused) {
+        showRefusals(refused);
       }
     };
     Thread connect = new Thread(() -> {

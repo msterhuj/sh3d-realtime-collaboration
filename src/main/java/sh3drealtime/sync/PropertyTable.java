@@ -48,6 +48,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
 import java.util.function.BiConsumer;
@@ -600,7 +601,7 @@ final class PropertyTable {
       return read(creation, object);
     }
 
-    static Kind of(HomeObject object) {
+    static Kind of(Object object) {
       for (Kind kind : values()) {
         if (kind.type == object.getClass()) {
           return kind;
@@ -884,6 +885,13 @@ final class PropertyTable {
       }
 
       @Override
+      void addReferences(Object wire, Set<String> ids) {
+        if (wire != null) {
+          ids.add((String) wire);
+        }
+      }
+
+      @Override
       Object model(Home home, Object wire) throws UnknownReference {
         if (wire == null) {
           return null;
@@ -910,6 +918,11 @@ final class PropertyTable {
       @Override
       Object wire(Object model) {
         return model == null ? null : ((Wall) model).getId();
+      }
+
+      @Override
+      void addReferences(Object wire, Set<String> ids) {
+        LEVEL.addReferences(wire, ids);
       }
 
       @Override
@@ -968,6 +981,13 @@ final class PropertyTable {
       @Override
       Object wire(Object model) {
         return model == null ? null : ((List<?>) model).stream().map(level -> ((Level) level).getId()).toArray();
+      }
+
+      @Override
+      void addReferences(Object wire, Set<String> ids) {
+        for (Object id : wire == null ? new Object[0] : (Object[]) wire) {
+          LEVEL.addReferences(id, ids);
+        }
       }
 
       @Override
@@ -1118,6 +1138,13 @@ final class PropertyTable {
       @Override
       Object wire(Object model) {
         return ((List<?>) model).stream().map(CAMERA::wire).toArray();
+      }
+
+      @Override
+      void addReferences(Object wire, Set<String> ids) {
+        for (Object camera : (Object[]) wire) {
+          CAMERA.addReferences(camera, ids);
+        }
       }
 
       @Override
@@ -1276,6 +1303,13 @@ final class PropertyTable {
         return model;
       }
       return fields.length == 0 || wire == null ? wire : build(home, (Object[]) wire);
+    }
+
+    /** Adds to {@code ids} those of the levels and walls {@code wire}, a value of this type, names. */
+    void addReferences(Object wire, Set<String> ids) {
+      for (int i = 0; wire != null && i < fields.length; i++) {
+        fields[i].addReferences(((Object[]) wire)[i], ids);
+      }
     }
 
     /** The model value; {@link #IGNORED} when it cannot be resolved locally. */

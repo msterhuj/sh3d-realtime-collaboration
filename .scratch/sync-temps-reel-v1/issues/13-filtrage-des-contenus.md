@@ -6,10 +6,18 @@
 
 **Status:** ready-for-agent
 
-- [ ] L'émetteur passe la fonction de contrôle hors de l'EDT avant l'annonce ; sur un échec, il se refuse l'ajout hors pile d'annulation, par le code des refus, et rien ne part
-- [ ] Budget unique de la maison partagée chez l'hôte : 1 Gio et 4 096 contenus, réservé à l'annonce, jamais décompté ; chaque entrée comptée à la réception, un dépassement de l'annonce coupe la connexion
-- [ ] L'hôte valide avant d'appliquer et ne relaie qu'un contenu validé ; un refus donne un « contenu refusé » (SHA-1, motif) puis un refus de chaque opération qui l'utilise
-- [ ] Un invité contrôle aussi ce qu'il reçoit ; s'il refuse, il envoie `BYE` avec le motif, garde sa fenêtre et ne se reconnecte pas
-- [ ] Ouverture au réseau : chaque contenu de la maison (sauf le catalogue reconnu) est contrôlé avec une progression, budget compris ; au premier échec, l'ouverture est refusée avec un tableau (objet, niveau, motif, valeurs mesurées) et un bouton « Copier »
-- [ ] Dialogue « contenu refusé » qui nomme l'objet, le motif traduit, la valeur mesurée et la limite ; un refus `BUDGET` explique comment récupérer de la marge ; plusieurs refus d'une passe dans un seul dialogue
-- [ ] Tests dans le harnais : refus par l'émetteur, par l'hôte (création et changement de texture), chez l'invité (hôte qui ne filtre pas), budget épuisé
+- [x] L'émetteur passe la fonction de contrôle hors de l'EDT avant l'annonce ; sur un échec, il se refuse l'ajout hors pile d'annulation, par le code des refus, et rien ne part
+- [x] Budget unique de la maison partagée chez l'hôte : 1 Gio et 4 096 contenus, réservé à l'annonce, jamais décompté ; chaque entrée comptée à la réception, un dépassement de l'annonce coupe la connexion
+- [x] L'hôte valide avant d'appliquer et ne relaie qu'un contenu validé ; un refus donne un « contenu refusé » (SHA-1, motif) puis un refus de chaque opération qui l'utilise
+- [x] Un invité contrôle aussi ce qu'il reçoit ; s'il refuse, il envoie `BYE` avec le motif, garde sa fenêtre et ne se reconnecte pas
+- [x] Ouverture au réseau : chaque contenu de la maison (sauf le catalogue reconnu) est contrôlé avec une progression, budget compris ; au premier échec, l'ouverture est refusée avec un tableau (objet, niveau, motif, valeurs mesurées) et un bouton « Copier »
+- [x] Dialogue « contenu refusé » qui nomme l'objet, le motif traduit, la valeur mesurée et la limite ; un refus `BUDGET` explique comment récupérer de la marge ; plusieurs refus d'une passe dans un seul dialogue
+- [x] Tests dans le harnais : refus par l'émetteur, par l'hôte (création et changement de texture), chez l'invité (hôte qui ne filtre pas), budget épuisé
+
+## Comments
+
+- « Changement de texture » : testé sur la texture du sol (`HomeEnvironment`, groupe `ground`).
+- Chez l'invité qui refuse, la fin passe par `closed(Bye.CONTENT_REFUSED)` : le dialogue de fin donne la cause, pas le détail du refus (non journalisé).
+- Pendant le contrôle de l'émetteur, seul le changement qui utilise le contenu attend (« retenu » hors de la copie connue, avec ce qui nomme un objet retenu) ; le reste part et les salves des autres s'appliquent. Une valeur distante d'une paire retenue ne va qu'à la copie connue : le changement retenu, envoyé ensuite, passe après elle ; refusé, il lui cède la place (`SyncedHome.withdraw`).
+- Interface non testée automatiquement (dialogue « Contenu refusé », progression et tableau du refus d'ouverture) : cases ajoutées à `docs/checklist-manuelle.md`.
+- Pas de contrôle préalable du budget par l'invité (approximatif selon la carte) : un refus `BUDGET` vient toujours de l'hôte.

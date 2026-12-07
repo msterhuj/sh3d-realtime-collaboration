@@ -4,8 +4,10 @@ import static sh3drealtime.session.Protocol.ANNOUNCE;
 import static sh3drealtime.session.Protocol.ARRIVED;
 import static sh3drealtime.session.Protocol.AUTH;
 import static sh3drealtime.session.Protocol.BATCH;
+import static sh3drealtime.session.Protocol.BYE;
 import static sh3drealtime.session.Protocol.CHALLENGE;
 import static sh3drealtime.session.Protocol.CHUNK;
+import static sh3drealtime.session.Protocol.CONTENT_REFUSED;
 import static sh3drealtime.session.Protocol.DEPARTED;
 import static sh3drealtime.session.Protocol.FINGERPRINT;
 import static sh3drealtime.session.Protocol.HELLO;
@@ -33,6 +35,8 @@ import java.util.TreeMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Logger;
+import sh3drealtime.content.ContentCheck;
+import sh3drealtime.content.SharedContent;
 import sh3drealtime.sync.Codec;
 import sh3drealtime.sync.Op;
 import sh3drealtime.sync.SyncedHome;
@@ -40,7 +44,8 @@ import sh3drealtime.sync.SyncedHome;
 /**
  * A guest's side of a session, without Swing. Local changes apply at once and become pending writes: remote
  * values of a pending pair are ignored until the host acknowledges its last write, which is ordered later and wins.
- * The full state and each batch wait until the contents they use are received, and so do the later ones. A link
+ * The full state and each batch wait until the contents they use are received and checked, and so do the later
+ * ones; a content refused here ends the session. Local changes using a new content wait for its check. A link
  * lost after the arrival, or a home found to diverge from the host's fingerprint, is replaced by a new one while the
  * home stays editable; its full state is merged with what was done meanwhile (ADR 0009). Everything but
  * {@link #join}, connecting and content chunks runs on the executor standing in for the EDT.
@@ -91,8 +96,12 @@ public final class Guest {
      * undone.
      */
     void reconnected();
+
+    /** Own changes whose content this guest or the host refused were taken back. */
+    void contentsRefused(List<RefusedContent> refused);
   }
 
+  private final Home home;
   private final SyncedHome synced;
   private final Contents contents;
   private final Executor edt;
@@ -132,7 +141,18 @@ public final class Guest {
   private Guest(Home home, UserPreferences preferences, Executor edt, InetAddress address, int port, Version version,
       String displayName, String password, Listener listener) {
     this.synced = new SyncedHome(home, preferences);
-    this.contents = new Contents(preferences, edt, this::contentReceived);
+    this.home = home;
+    this.contents = new Contents(preferences, edt, null, new Contents.Events() {
+      @Override
+      public void settled() {
+        contentReceived();
+      }
+
+      @Override
+      public void refused(Contents.Peer peer, byte[] sha1, ContentCheck.Refusal refusal) {
+        leave(sha1, refusal);
+      }
+    });
     this.edt = edt;
     this.listener = listener;
     this.address = address;
@@ -185,6 +205,10 @@ public final class Guest {
 
   long lastSeq() {
     return lastSeq;
+  }
+
+  void checksOwn(boolean checks) {
+    contents.checksOwn = checks;
   }
 
   boolean isSettled() {
@@ -317,6 +341,7 @@ public final class Guest {
   /** Handles every frame waiting, in order: content messages at once, the others once their contents are held. */
   private void receive(List<byte[]> frames) {
     Connection link = connection;
+    List<RefusedContent> refused = new ArrayList<>();
     try {
       for (byte[] frame : frames) {
         if (closed || connection != link) {
@@ -375,9 +400,21 @@ public final class Guest {
           contents.receiveAnnounce(host, in);
         } else if (tag == REQUEST && live) {
           contents.receiveRequest(host, in);
+        } else if (tag == CONTENT_REFUSED && live) {
+          byte[] sha1 = new byte[20];
+          in.readFully(sha1);
+          ContentCheck.Refusal refusal = Contents.readRefusal(in);
+          List<Object> objects = SyncedHome.contents(SyncedHome.objects(home))
+              .getOrDefault(SharedContent.received(sha1), Collections.singletonList(null));
+          for (Object object : objects) {
+            refused.add(new RefusedContent(object, refusal));
+          }
         } else {
           throw new IOException("Unexpected message " + tag);
         }
+      }
+      if (!refused.isEmpty()) {
+        listener.contentsRefused(refused);
       }
       handleWaiting();
     } catch (IOException | RuntimeException e) {
@@ -419,6 +456,7 @@ public final class Guest {
 
   private void contentReceived() {
     try {
+      flush();
       handleWaiting();
     } catch (IOException | RuntimeException e) {
       if (connection != null) {
@@ -442,7 +480,7 @@ public final class Guest {
         if (joined) {
           reconnecting = false;
           lastOpId = 0;
-          send(synced.merge(received.ops));
+          send(synced.merge(received.ops, contents::ready));
           listener.remoteApplied();
           listener.reconnected();
         } else {
@@ -482,9 +520,20 @@ public final class Guest {
     }
   }
 
+  /**
+   * Sends the local changes that may go, and takes back those using a refused content: the others wait for the
+   * check of their contents.
+   */
   private void flush() {
     if (live && !closed) {
-      send(synced.collect());
+      List<Op> ops = synced.collect(contents::ready);
+      List<RefusedContent> refused = new ArrayList<>();
+      synced.withdraw(op -> contents.refusal(op) != null,
+          (object, op) -> refused.add(new RefusedContent(object, contents.refusal(op))));
+      send(ops);
+      if (!refused.isEmpty()) {
+        listener.contentsRefused(refused);
+      }
     }
   }
 
@@ -497,6 +546,23 @@ public final class Guest {
         Codec.writeOps(out, ops);
       }));
     }
+  }
+
+  /** Ends the session on a content the host sent that this guest refuses. */
+  private void leave(byte[] sha1, ContentCheck.Refusal refusal) {
+    if (closed) {
+      return;
+    }
+    closed = true;
+    ticker.stop();
+    synced.close();
+    if (connection != null) {
+      connection.end(Protocol.frame(BYE, out -> {
+        out.writeByte(Bye.CONTENT_REFUSED.ordinal());
+        Contents.writeRefusal(out, sha1, refusal);
+      }), Bye.CONTENT_REFUSED);
+    }
+    listener.closed(Bye.CONTENT_REFUSED);
   }
 
   private static void closeQuietly(Socket socket) {
