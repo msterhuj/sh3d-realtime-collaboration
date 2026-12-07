@@ -16,7 +16,10 @@ final class Protocol {
   static final int HELLO = 1;
   /** Host → guest: participant id. */
   static final int WELCOME = 2;
-  /** Host → guest: seq, operations creating the whole shared home. */
+  /**
+   * Host → guest: seq, host's file name (without folder nor extension, empty if unsaved), operations creating the
+   * whole shared home.
+   */
   static final int STATE = 3;
   /** Guest → host: opId, operations. */
   static final int OPS = 4;

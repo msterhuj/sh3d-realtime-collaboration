@@ -2,11 +2,13 @@ package sh3drealtime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import com.eteks.sweethome3d.HomeFrameController;
 import com.eteks.sweethome3d.io.DefaultUserPreferences;
+import com.eteks.sweethome3d.io.HomeFileRecorder;
 import com.eteks.sweethome3d.model.CollectionEvent;
 import com.eteks.sweethome3d.model.Home;
 import com.eteks.sweethome3d.model.HomeApplication;
@@ -32,6 +34,7 @@ import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URL;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -51,6 +54,7 @@ import javax.swing.JMenuBar;
 import javax.swing.JMenuItem;
 import javax.swing.JOptionPane;
 import javax.swing.SwingUtilities;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -59,6 +63,7 @@ import org.junit.jupiter.api.Test;
 /** Sessions between real Sweet Home 3D windows of one application, with the built plug-in; needs a display. */
 class SessionWindowsTest {
   private static final List<String> SESSION_ITEMS = Arrays.asList("Open to network…", "Join…", "Leave session");
+  private static String userHome;
 
   private final UserPreferences preferences = new DefaultUserPreferences() {
     @Override
@@ -100,9 +105,19 @@ class SessionWindowsTest {
   private final Map<Home, HomeFrameController> frames = new HashMap<>();
 
   @BeforeAll
-  static void needsADisplayAndNoJava3D() {
+  static void needsADisplayAndNoJava3D() throws Exception {
     assumeFalse(GraphicsEnvironment.isHeadless(), "needs a display");
     System.setProperty("com.eteks.sweethome3d.no3D", "true");
+    // Guests write their local copies under it, except on Windows.
+    userHome = System.getProperty("user.home");
+    System.setProperty("user.home", Files.createTempDirectory("sh3drealtime-home").toString());
+  }
+
+  @AfterAll
+  static void restoreUserHome() {
+    if (userHome != null) {
+      System.setProperty("user.home", userHome);
+    }
   }
 
   @BeforeEach
@@ -243,6 +258,52 @@ class SessionWindowsTest {
   }
 
   @Test
+  void aGuestWindowIsNamedAfterItsLocalCopyWrittenAtArrival() throws Exception {
+    Home[] homes = hostAndGuest();
+    Home guestHome = homes[1];
+
+    File copy = new File(onEdt(guestHome::getName));
+    assertEquals(new File(System.getProperty("user.home"), "Sweet Home 3D Realtime"), copy.getParentFile());
+    assertTrue(copy.getName().matches("Villa \\d{4}-\\d\\d-\\d\\d \\d\\dh\\d\\d\\.sh3d"), copy.getName());
+    assertEquals(copy.getPath(), onEdt(() -> preferences.getRecentHomes().get(0)));
+    await(() -> copy.length() > 0);
+    assertEquals(1, read(copy.getPath()).getFurniture().size());
+  }
+
+  @Test
+  void leavingTheSessionWritesTheLocalCopyAndLeavesAnOrdinaryHome() throws Exception {
+    Home[] homes = hostAndGuest();
+    Home guestHome = homes[1];
+    String name = onEdt(guestHome::getName);
+
+    onEdt(() -> {
+      piece(guestHome).setX(555);
+      sessionItem(guestHome, 2).doClick();
+      return null;
+    });
+
+    await(() -> savedX(name) == 555);
+    assertEquals(name, onEdt(guestHome::getName));
+    assertFalse(onEdt(() -> sessionItem(guestHome, 2).isEnabled()), "Leave session after the session");
+    assertNull(onEdt(() -> plugin(guestHome).localCopy));
+  }
+
+  @Test
+  void closingAGuestWindowWritesTheLocalCopyBeforeItCloses() throws Exception {
+    Home[] homes = hostAndGuest();
+    Home guestHome = homes[1];
+    String name = onEdt(guestHome::getName);
+
+    onEdt(() -> {
+      piece(guestHome).setX(777);
+      application.deleteHome(guestHome);
+      return null;
+    });
+
+    assertEquals(777f, savedX(name));
+  }
+
+  @Test
   void anArrivalCutBeforeTheStateClosesTheNewWindowWithAMessage() throws Exception {
     Home home = open(new Home());
     try (ServerSocket silentHost = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
@@ -260,10 +321,11 @@ class SessionWindowsTest {
     assertTrue(message.get().contains("lost"), message.get());
   }
 
-  /** A host window with one piece, open to the network, and a guest window that received it. */
+  /** A host window of Villa.sh3d with one piece, open to the network, and a guest window that received it. */
   private Home[] hostAndGuest() throws Exception {
     Home hostHome = new Home();
     hostHome.addPieceOfFurniture(newPiece());
+    hostHome.setName(new File(System.getProperty("java.io.tmpdir"), "Villa.sh3d").getPath());
     open(hostHome);
     int port = onEdt(() -> plugin(hostHome).openToNetwork(0));
     onEdt(() -> {
@@ -399,6 +461,19 @@ class SessionWindowsTest {
       }
     }
     return count;
+  }
+
+  /** X of the first piece of the home saved in {@code name}, NaN if not readable yet. */
+  private float savedX(String name) {
+    try {
+      return read(name).getFurniture().get(0).getX();
+    } catch (RecorderException e) {
+      return Float.NaN;
+    }
+  }
+
+  private Home read(String name) throws RecorderException {
+    return new HomeFileRecorder(0, false, preferences, false, true, true).readHome(name);
   }
 
   private static HomePieceOfFurniture piece(Home home) {
