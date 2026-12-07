@@ -382,10 +382,11 @@ final class SessionHarness implements AutoCloseable {
     return fingerprints;
   }
 
-  void closeHost() throws Exception {
-    host.call(home -> {
+  /** Closes the host's home to the network, and returns how many of its links were still open once it returned. */
+  int closeHost() throws Exception {
+    return host.call(home -> {
       hostSession.close();
-      return null;
+      return hostSession.openLinks();
     });
   }
 
