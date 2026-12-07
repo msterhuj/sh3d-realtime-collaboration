@@ -67,6 +67,8 @@ final class PropertyTable {
   static final String PLUGIN_KEY_PREFIX = "sh3drealtime.";
   /** A received value the receiver cannot use, as an unknown wall pattern: its property is left as is. */
   static final Object IGNORED = new Object();
+  /** The index of {@link #CONTAINER} in the groups of furniture. */
+  static final int CONTAINER_GROUP = 0;
   /**
    * First group of every piece of furniture: the id of its group, null at the top of the home, and its index there.
    * {@code SyncedHome} reads and writes it, from a table of the home's furniture.

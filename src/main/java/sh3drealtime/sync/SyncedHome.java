@@ -1,6 +1,7 @@
 package sh3drealtime.sync;
 
 import static sh3drealtime.sync.PropertyTable.CONTAINER;
+import static sh3drealtime.sync.PropertyTable.CONTAINER_GROUP;
 
 import com.eteks.sweethome3d.model.CollectionEvent;
 import com.eteks.sweethome3d.model.CollectionListener;
@@ -75,8 +76,6 @@ public final class SyncedHome {
     public void write(byte[] b, int off, int len) {}
   };
 
-  /** The index of {@link PropertyTable#CONTAINER} in the groups of furniture. */
-  private static final int CONTAINER_GROUP = 0;
   /** The last writer when it is this participant. */
   private static final int MINE = -1;
   private static final int UNKNOWN = UndoOutcome.UNKNOWN_AUTHOR;
@@ -375,7 +374,7 @@ public final class SyncedHome {
     if (heldCreations.isEmpty()) {
       return false;
     }
-    for (String id : references(op)) {
+    for (String id : op.references()) {
       if (heldCreations.containsKey(id)) {
         return true;
       }
@@ -651,9 +650,9 @@ public final class SyncedHome {
     for (int g = 0; g < entry.groups.length; g++) {
       Group group = entry.kind.groups.get(g);
       if (group == CONTAINER) {
-        addContainer(ids, entry.groups[g]);
+        Op.addContainer(ids, entry.groups[g]);
       } else {
-        addLevels(ids, group, entry.groups[g]);
+        Op.addLevels(ids, group, entry.groups[g]);
       }
     }
     return ids;
@@ -889,7 +888,7 @@ public final class SyncedHome {
     List<List<Op>> applied = new ArrayList<>();
     for (List<Op> batch : batches) {
       List<Op> levelsFirst = new ArrayList<>(batch);
-      levelsFirst.sort(Comparator.comparing(op -> !isLevel(op)));
+      levelsFirst.sort(Comparator.comparing(op -> !op.isLevel()));
       ordered.add(levelsFirst);
       applied.add(new ArrayList<>());
       refusals.add(new ArrayList<>());
@@ -899,7 +898,7 @@ public final class SyncedHome {
     Set<String> deleted = new HashSet<>();
     for (int b = 0; b < ordered.size(); b++) {
       for (Op op : ordered.get(b)) {
-        if (op instanceof Creation && named.contains(op.id) || !Collections.disjoint(deleted, names(op))) {
+        if (op instanceof Creation && named.contains(op.id) || !Collections.disjoint(deleted, op.names())) {
           applyRun(ordered.subList(start, b), authors.subList(start, b), applied.subList(start, b),
               refusals.subList(start, b));
           start = b;
@@ -981,7 +980,7 @@ public final class SyncedHome {
             } else if (op instanceof Update && entry.kind != ((Update) op).kind) {
               refusals.get(b).addAll(state(entry));
             } else {
-              lastWrites.put(pair(op), op);
+              lastWrites.put(op.pair(), op);
             }
           }
         }
@@ -991,8 +990,8 @@ public final class SyncedHome {
       Map<Op, Integer> batchOf = new IdentityHashMap<>();
       for (int b = 0; b < batches.size(); b++) {
         for (Op op : batches.get(b)) {
-          if (lastWrites.get(pair(op)) == op) {
-            if (isMove(op)) {
+          if (lastWrites.get(op.pair()) == op) {
+            if (op.isMove()) {
               moves.add(op);
             } else {
               writes.computeIfAbsent(op.id, id -> new ArrayList<>()).add(op);
@@ -1150,7 +1149,7 @@ public final class SyncedHome {
         } else if (op instanceof Deletion) {
           deleted.add(op.id);
         } else {
-          written.add(pair(op));
+          written.add(op.pair());
         }
       }
     }
@@ -1236,7 +1235,7 @@ public final class SyncedHome {
     for (Op op : writes) {
       Entry entry = entries.get(op.id);
       // At its index once the state is applied, which may have placed others before it.
-      resent.add(isMove(op) && entry != null
+      resent.add(op.isMove() && entry != null
           ? new Update(entry.kind, op.id, CONTAINER_GROUP, entry.groups[CONTAINER_GROUP]) : op);
     }
     return resent;
@@ -1263,7 +1262,7 @@ public final class SyncedHome {
       }
       local = new CustomProperty(entry.id, property.key, entry.custom.get(property.key));
     }
-    if (written.contains(pair(authoritative)) && !entry.isBase(local)) {
+    if (written.contains(authoritative.pair()) && !entry.isBase(local)) {
       writes.add(local);
       // What the host holds until it receives the value sent again.
       entry.setBase(authoritative);
@@ -1383,11 +1382,6 @@ public final class SyncedHome {
     }
   }
 
-  private static boolean isLevel(Op op) {
-    return op instanceof Creation && ((Creation) op).kind == Kind.LEVEL
-        || op instanceof Update && ((Update) op).kind == Kind.LEVEL;
-  }
-
   private void startApplying(int author) {
     applying = true;
     this.author = author;
@@ -1423,82 +1417,6 @@ public final class SyncedHome {
       entry.readGroups(author);
     }
     author = MINE;
-  }
-
-  /** What a later write of the same (object, group) pair, or custom property, overwrites. */
-  private static List<Object> pair(Op op) {
-    if (op instanceof Update) {
-      return Arrays.asList(op.id, ((Update) op).group);
-    }
-    return op instanceof CustomProperty ? Arrays.asList(op.id, ((CustomProperty) op).key)
-        : Collections.singletonList(op);
-  }
-
-  /** The id an operation names, and the levels, furniture groups and children its values name. */
-  private static Set<String> names(Op op) {
-    Set<String> names = new HashSet<>();
-    names.add(op.id);
-    if (op instanceof Creation) {
-      Creation creation = (Creation) op;
-      for (int g = 0; g < creation.groups.length; g++) {
-        addLevels(names, creation.kind.groups.get(g), creation.groups[g]);
-      }
-      if (creation.kind.isFurniture()) {
-        addContainer(names, creation.groups[CONTAINER_GROUP]);
-      }
-      if (creation.kind == Kind.FURNITURE_GROUP) {
-        for (Object child : (Object[]) creation.creation[0]) {
-          names.add((String) child);
-        }
-      }
-    } else if (op instanceof Update) {
-      Update update = (Update) op;
-      addLevels(names, update.writtenGroup(), update.values);
-      if (isMove(op)) {
-        addContainer(names, update.values);
-      }
-    }
-    return names;
-  }
-
-  /** The ids of the objects the values of {@code op} name. */
-  private static Set<String> references(Op op) {
-    Set<String> ids = new HashSet<>();
-    if (op instanceof Creation) {
-      Creation creation = (Creation) op;
-      addReferences(ids, creation.kind.creation, creation.creation);
-      for (int g = 0; g < creation.groups.length; g++) {
-        addReferences(ids, creation.kind.groups.get(g).properties, creation.groups[g]);
-      }
-    } else if (op instanceof Update) {
-      Update update = (Update) op;
-      addReferences(ids, update.writtenGroup().properties, update.values);
-    }
-    return ids;
-  }
-
-  private static void addReferences(Set<String> ids, Property[] properties, Object[] values) {
-    for (int i = 0; i < values.length; i++) {
-      properties[i].type.addReferences(values[i], ids);
-    }
-  }
-
-  private static void addLevels(Set<String> names, Group group, Object[] values) {
-    for (int i = 0; i < values.length; i++) {
-      if (group.properties[i].type == Type.LEVEL && values[i] != null) {
-        names.add((String) values[i]);
-      }
-    }
-  }
-
-  private static void addContainer(Set<String> names, Object[] container) {
-    if (container[0] != null) {
-      names.add((String) container[0]);
-    }
-  }
-
-  private static boolean isMove(Op op) {
-    return op instanceof Update && ((Update) op).kind.isFurniture() && ((Update) op).group == CONTAINER_GROUP;
   }
 
   /** The ids of the creations among {@code ops}. */
@@ -1537,7 +1455,7 @@ public final class SyncedHome {
     Update update = (Update) op;
     if (entry.pending[update.group] <= opId) {
       boolean changes = !Arrays.deepEquals(entry.groups[update.group], update.values);
-      if (isMove(update)) {
+      if (update.isMove()) {
         if (!move((HomePieceOfFurniture) entry.object, update.values)) {
           return false;
         }
