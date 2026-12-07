@@ -36,6 +36,9 @@ public final class Guest {
 
     /** The link is lost, before or after {@link #joined}. Not called after {@link Guest#close}. */
     void closed();
+
+    /** Operations of others, a refusal or the full state changed the home. */
+    void remoteApplied();
   }
 
   private final SyncedHome synced;
@@ -125,9 +128,13 @@ public final class Guest {
         participantId = in.readInt();
       } else if (tag == STATE && participantId != 0 && !joined) {
         long seq = in.readLong();
-        synced.apply(Codec.readOps(in), new ArrayList<>());
+        List<Op> state = Codec.readOps(in);
+        synced.apply(state, new ArrayList<>());
         lastSeq = seq;
         joined = true;
+        if (!state.isEmpty()) {
+          listener.remoteApplied();
+        }
         listener.joined();
       } else if (tag == BATCH && joined) {
         long seq = in.readLong();
@@ -140,12 +147,16 @@ public final class Guest {
         } else {
           flush();
           synced.apply(ops, new ArrayList<>());
+          if (!ops.isEmpty()) {
+            listener.remoteApplied();
+          }
         }
       } else if (tag == REFUSAL && joined) {
         long opId = in.readLong();
         List<Op> refusals = Codec.readOps(in);
         flush();
         synced.align(refusals, opId);
+        listener.remoteApplied();
       } else {
         throw new IOException("Unexpected message " + tag);
       }

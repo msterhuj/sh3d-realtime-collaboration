@@ -4,6 +4,7 @@ import com.eteks.sweethome3d.io.FileUserPreferences;
 import com.eteks.sweethome3d.model.UserPreferences;
 import com.eteks.sweethome3d.plugin.Plugin;
 import com.eteks.sweethome3d.plugin.PluginAction;
+import com.eteks.sweethome3d.viewcontroller.HomeView.ActionType;
 import java.awt.EventQueue;
 import java.awt.Window;
 import java.beans.PropertyChangeListener;
@@ -34,6 +35,7 @@ public class RealtimePlugin extends Plugin {
   private PluginAction join;
   private PluginAction leave;
   private PropertyChangeListener languageListener;
+  private ModifiedFlag modifiedFlag;
   private Host host;
   private Guest guest;
   private boolean joined;
@@ -61,11 +63,17 @@ public class RealtimePlugin extends Plugin {
     updateActions();
     languageListener = event -> updateActions();
     getUserPreferences().addPropertyChangeListener(UserPreferences.Property.LANGUAGE, languageListener);
+    modifiedFlag = new ModifiedFlag(getHome());
     Arrival arrival = pendingArrival;
     pendingArrival = null;
     // The window's menus and tool bar are built after init().
     EventQueue.invokeLater(() -> {
-      ActionRewiring.install((JComponent) getHomeController().getView(), new ActionRewiring.Hook() {});
+      ActionRewiring.install((JComponent) getHomeController().getView(), new ActionRewiring.Hook() {
+        @Override
+        public void after(ActionType action) {
+          modifiedFlag.after(action);
+        }
+      });
       if (arrival != null) {
         arrive(arrival);
       }
@@ -81,6 +89,7 @@ public class RealtimePlugin extends Plugin {
   public void destroy() {
     destroyed = true;
     getUserPreferences().removePropertyChangeListener(UserPreferences.Property.LANGUAGE, languageListener);
+    modifiedFlag.close();
     if (host != null) {
       host.close();
       host = null;
@@ -97,7 +106,7 @@ public class RealtimePlugin extends Plugin {
 
   /** Opens this window's home to the network and returns the port opened, {@code port} unless 0. */
   int openToNetwork(int port) throws IOException {
-    host = Host.open(getHome(), getUserPreferences(), EDT, null, port);
+    host = Host.open(getHome(), getUserPreferences(), EDT, null, port, modifiedFlag::remoteApplied);
     updateActions();
     return host.port();
   }
@@ -183,6 +192,11 @@ public class RealtimePlugin extends Plugin {
           abandon();
           dialogs.showMessage(arrival.originWindow(), dialogs.text("arrivalLost", arrival.text()));
         }
+      }
+
+      @Override
+      public void remoteApplied() {
+        modifiedFlag.remoteApplied();
       }
     };
     Thread connect = new Thread(() -> {

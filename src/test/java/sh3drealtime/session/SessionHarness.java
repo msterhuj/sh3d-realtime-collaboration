@@ -44,7 +44,8 @@ final class SessionHarness implements AutoCloseable {
     host.edit(home -> hostSetup.accept(host));
     hostSession = host.call(home -> {
       try {
-        return Host.open(home, host.preferences, host.executor, InetAddress.getLoopbackAddress(), 0);
+        return Host.open(home, host.preferences, host.executor, InetAddress.getLoopbackAddress(), 0,
+            () -> host.remoteApplications++);
       } catch (IOException e) {
         throw new UncheckedIOException(e);
       }
@@ -75,6 +76,11 @@ final class SessionHarness implements AutoCloseable {
               @Override
               public void closed() {
                 guest.events.add("closed");
+              }
+
+              @Override
+              public void remoteApplied() {
+                guest.remoteApplications++;
               }
             });
       } catch (IOException e) {
@@ -170,6 +176,8 @@ final class SessionHarness implements AutoCloseable {
     final ExecutorService executor;
     /** Arrival and loss notifications of a guest, in order; touched on its executor only. */
     final List<String> events = new ArrayList<>();
+    /** Remote changes applied to this participant's home; touched on its executor only. */
+    int remoteApplications;
     private Guest guestSession;
 
     private Participant(String name) {
