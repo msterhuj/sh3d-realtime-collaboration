@@ -33,7 +33,7 @@ Pendant la session, tout ce que le `.sh3d` persiste est synchronisé en continu,
 13. En tant qu'invité, je veux qu'une connexion qui n'aboutit pas en 10 s s'arrête avec un message qui dit quoi vérifier (même réseau ou Tailscale, pare-feu de l'hôte, port), puis rouvre le dialogue prérempli.
 14. En tant qu'invité, je veux qu'un mot de passe faux rouvre le dialogue avec un message, pour réessayer tout de suite.
 15. En tant qu'invité, je veux qu'une version de plugin ou un format de fichier SH3D différent soit refusé avec les deux versions et l'adresse de la page des releases, en texte copiable, pour savoir quoi installer.
-16. En tant qu'invité, je veux que « Rejoindre » ouvre une nouvelle fenêtre avec un dialogue de progression et un bouton « Annuler », pour ne jamais perdre la maison ouverte dans ma fenêtre actuelle.
+16. En tant qu'invité, je veux que « Rejoindre », une fois la connexion acceptée par l'hôte, ouvre une nouvelle fenêtre avec un dialogue de progression et un bouton « Annuler », pour ne jamais perdre la maison ouverte dans ma fenêtre actuelle.
 17. En tant qu'invité, je veux qu'une arrivée annulée ou coupée avant d'aboutir ferme la nouvelle fenêtre avec un message, sans fichier laissé derrière.
 18. En tant qu'invité qui arrive en cours de session, je veux recevoir l'état de la maison telle qu'elle est à cet instant, puis les modifications faites pendant mon arrivée, pour être à jour sans que les autres s'arrêtent.
 19. En tant qu'invité, je veux ne télécharger que les contenus que je n'ai pas déjà (catalogue par défaut, contenus déjà présents), pour arriver vite.
@@ -245,7 +245,7 @@ Des modules profonds, chacun derrière une interface étroite. Seuls les modules
 ### Cycle de vie d'une session
 
 - **Ouverture** : dialogue (nom, port, mot de passe), puis contrôle des contenus avec progression (refus avec tableau au premier échec), puis ouverture du port, puis dialogue des adresses (IPv4 non locales, Tailscale 100.64/10 étiquetée, avertissement pare-feu).
-- **Arrivée** ([ticket 09](issues/09-arrivee-et-reconnexion.md)) : nouvelle fenêtre et dialogue de progression avec « Annuler ». L'état complet porte des créations par objet, les groupes du `Home`, le `seq` S, le nom du fichier de l'hôte et les SHA-1 des contenus. Rien n'est appliqué avant que les contenus demandés soient reçus et validés ; l'état et les salves de `seq` > S mises de côté sont ensuite appliqués d'un bloc. La session commence à ce moment, et tous les marqueurs passent à « un autre ».
+- **Arrivée** ([ticket 09](issues/09-arrivee-et-reconnexion.md)) : connexion et poignée de main derrière un dialogue avec « Annuler » dans la fenêtre qui rejoint, 10 s au plus jusqu'au `WELCOME` ; puis nouvelle fenêtre et dialogue de progression avec « Annuler ». L'état complet porte des créations par objet, les groupes du `Home`, le `seq` S, le nom du fichier de l'hôte et les SHA-1 des contenus. Rien n'est appliqué avant que les contenus demandés soient reçus et validés ; l'état et les salves de `seq` > S mises de côté sont ensuite appliqués d'un bloc. La session commence à ce moment, et tous les marqueurs passent à « un autre ».
 - **Reconnexion** :
   - déclencheurs : erreur de socket, 15 s de silence, `BYE` `LENT`, empreinte divergente ;
   - pas de reconnexion sur : départ de l'hôte, contenu refusé chez l'invité, refus de version, mot de passe faux, `EXCLU` ;
