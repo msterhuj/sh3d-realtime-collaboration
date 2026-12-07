@@ -325,6 +325,7 @@ public final class SyncedHome {
         entry.restore(op, home, preferences);
       } else if (ready.test(op) && !namesHeld(op)) {
         ops.add(op);
+        entry.keepBase(op);
         entry.take(op);
         entry.mark(op, MINE);
       } else {
@@ -813,11 +814,12 @@ public final class SyncedHome {
         Entry entry = entries.get(update.id);
         if (entry != null && entry.pending[update.group] == opId) {
           entry.pending[update.group] = 0;
+          entry.confirm(op);
         }
       } else if (op instanceof CustomProperty) {
         Entry entry = entries.get(op.id);
-        if (entry != null) {
-          entry.pendingCustom.remove(((CustomProperty) op).key, opId);
+        if (entry != null && entry.pendingCustom.remove(((CustomProperty) op).key, opId)) {
+          entry.confirm(op);
         }
       } else {
         pendingExistence.remove(op.id, opId);
@@ -1094,8 +1096,9 @@ public final class SyncedHome {
 
   /**
    * Merges the full state received on reconnecting with what was done here since the host last acknowledged it
-   * (ADR 0009), and returns what to send again: a pair or custom property written here whose value differs from
-   * the state, a creation the state lacks, a deletion of an object the state has. Everything else takes the state,
+   * (ADR 0009), and returns what to send again: a pair or custom property written here whose value differs both from
+   * the state and from the value the host last confirmed, a creation the state lacks, a deletion of an object the
+   * state has. Everything else takes the state,
    * its deletions included. Every pending write is dropped: those returned are the only ones left.
    */
   public List<Op> merge(List<Op> state, Predicate<Op> ready) {
@@ -1203,24 +1206,31 @@ public final class SyncedHome {
     return resent;
   }
 
-  /** Keeps the local value of a pair written here that differs from the state's, else writes the state's. */
+  /**
+   * Keeps the local value of a pair written here that differs from the state's and from the one the host last
+   * confirmed, else writes the state's.
+   */
   private void merge(Entry entry, Op authoritative, Set<List<Object>> written, List<Op> writes) {
     Op local;
     if (authoritative instanceof Update) {
       Update update = (Update) authoritative;
       if (Arrays.deepEquals(entry.groups[update.group], update.values)) {
+        entry.confirm(authoritative);
         return;
       }
       local = new Update(entry.kind, entry.id, update.group, entry.groups[update.group]);
     } else {
       CustomProperty property = (CustomProperty) authoritative;
       if (Objects.deepEquals(entry.custom.get(property.key), property.value)) {
+        entry.confirm(authoritative);
         return;
       }
       local = new CustomProperty(entry.id, property.key, entry.custom.get(property.key));
     }
-    if (written.contains(pair(authoritative))) {
+    if (written.contains(pair(authoritative)) && !entry.isBase(local)) {
       writes.add(local);
+      // What the host holds until it receives the value sent again.
+      entry.setBase(authoritative);
     } else {
       write(entry, authoritative, 0);
     }
@@ -1476,6 +1486,7 @@ public final class SyncedHome {
       if (!Objects.deepEquals(entry.custom.get(property.key), property.value)) {
         entry.mark(op, author);
       }
+      entry.confirm(op);
       if (entry.holds(op)) {
         entry.take(op);
       } else {
@@ -1507,6 +1518,7 @@ public final class SyncedHome {
       if (changes) {
         entry.mark(op, author);
       }
+      entry.confirm(op);
     }
     return true;
   }
@@ -1898,6 +1910,10 @@ public final class SyncedHome {
     SortedMap<String, Object> custom;
     /** Per custom property key, the last unacknowledged opId that wrote it. */
     final Map<String, Long> pendingCustom = new HashMap<>();
+    /** Per group written here and not confirmed by the host yet, the value it last confirmed; else null. */
+    final Object[][] base;
+    /** Per custom property key written here and not confirmed yet, the value the host last confirmed. */
+    final Map<String, Object> baseCustom = new HashMap<>();
     /** Per group, true while its local value is held out of the known copy. */
     final boolean[] held;
     final Set<String> heldCustom = new HashSet<>();
@@ -1914,6 +1930,7 @@ public final class SyncedHome {
       this.groups = new Object[kind.groups.size()][];
       this.pending = new long[groups.length];
       this.held = new boolean[groups.length];
+      this.base = new Object[groups.length][];
       existence = writer;
       writers = new int[groups.length];
       Arrays.fill(writers, writer);
@@ -2003,6 +2020,45 @@ public final class SyncedHome {
       } else {
         heldCustom.add(((CustomProperty) op).key);
       }
+    }
+
+    /** Before the known copy takes a local value of this pair: keeps the value the host confirmed, the first time. */
+    void keepBase(Op op) {
+      if (op instanceof Update) {
+        int g = ((Update) op).group;
+        if (base[g] == null) {
+          base[g] = groups[g];
+        }
+      } else if (!baseCustom.containsKey(((CustomProperty) op).key)) {
+        baseCustom.put(((CustomProperty) op).key, custom.get(((CustomProperty) op).key));
+      }
+    }
+
+    /** The host confirmed the known value of this pair. */
+    void confirm(Op op) {
+      if (op instanceof Update) {
+        base[((Update) op).group] = null;
+      } else {
+        baseCustom.remove(((CustomProperty) op).key);
+      }
+    }
+
+    void setBase(Op confirmed) {
+      if (confirmed instanceof Update) {
+        base[((Update) confirmed).group] = ((Update) confirmed).values;
+      } else {
+        baseCustom.put(((CustomProperty) confirmed).key, ((CustomProperty) confirmed).value);
+      }
+    }
+
+    /** True if {@code op} writes back the value the host last confirmed, kept since a local write. */
+    boolean isBase(Op op) {
+      if (op instanceof Update) {
+        Object[] confirmed = base[((Update) op).group];
+        return confirmed != null && Arrays.deepEquals(confirmed, ((Update) op).values);
+      }
+      String key = ((CustomProperty) op).key;
+      return baseCustom.containsKey(key) && Objects.deepEquals(baseCustom.get(key), ((CustomProperty) op).value);
     }
 
     /** Puts the value of {@code op} in the known copy. */
