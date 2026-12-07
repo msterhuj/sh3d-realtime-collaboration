@@ -1,4 +1,4 @@
-# Sweet Home 3D Realtime
+# RealTimeCollaboration
 
 Édition simultanée d'un même plan Sweet Home 3D par plusieurs personnes, depuis leur propre Sweet Home 3D.
 

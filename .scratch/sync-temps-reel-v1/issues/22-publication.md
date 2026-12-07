@@ -13,5 +13,5 @@
 
 ## Comments
 
-- À vérifier une fois le dépôt sur GitHub : un push et une pull request lancent `.github/workflows/ci.yml` ; un tag `v<version>` lance `.github/workflows/release.yml`, qui refuse un tag différent de la `version` du `.sh3p` et publie `sweet-home-3d-realtime.sh3p`. Validés localement par `actionlint` seulement ; la CI sous Linux n'a jamais tourné.
+- À vérifier une fois le dépôt sur GitHub : un push et une pull request lancent `.github/workflows/ci.yml` ; un tag `v<version>` lance `.github/workflows/release.yml`, qui refuse un tag différent de la `version` du `.sh3p` et publie `RealTimeCollaboration-<version>.sh3p`. Validés localement par `actionlint` seulement ; la CI sous Linux n'a jamais tourné.
 - Le README renvoie à « la page des releases GitHub du projet » sans URL : la remplacer par l'URL réelle une fois le dépôt créé.
