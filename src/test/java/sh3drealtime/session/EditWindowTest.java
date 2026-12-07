@@ -282,25 +282,27 @@ class EditWindowTest {
   }
 
   @Test
-  void othersChangingTheSelectionUnderAWindowIsToldOncePerObject() throws Exception {
-    try (SessionHarness session = SessionHarness.start(1, EditWindowTest::furnish)) {
+  void othersChangingTheSelectionUnderAWindowIsToldOncePerObjectWithTheirAuthor() throws Exception {
+    try (SessionHarness session = SessionHarness.start(2, EditWindowTest::furnish)) {
       SessionHarness.Participant guest = session.guest(1);
+      SessionHarness.Participant author = session.guest(2);
       String id = guest.call(home -> piece(home).getId());
       openWindow(guest, EditWindowTest::piece,
           (home, preferences) -> new HomeFurnitureController(home, preferences, null, null, new UndoableEditSupport()));
-      session.host().edit(home -> piece(home).setX(150));
+      author.edit(home -> piece(home).setX(150));
       session.awaitCalm();
       session.host().edit(home -> {
         piece(home).setColor(RED);
         wall(home).setHeight(300f);
       });
       session.awaitCalm();
-      assertEquals(Collections.singletonList("edited " + id), guest.call(home -> guest.windowEvents));
+      String edited = "edited " + id + " " + author.id();
+      assertEquals(Collections.singletonList(edited), guest.call(home -> guest.windowEvents));
 
       guest.edit(home -> guest.modal = false);
       session.host().edit(home -> piece(home).setX(170));
       session.awaitCalm();
-      assertEquals(Collections.singletonList("edited " + id), guest.call(home -> guest.windowEvents));
+      assertEquals(Collections.singletonList(edited), guest.call(home -> guest.windowEvents));
     }
   }
 
@@ -381,7 +383,8 @@ class EditWindowTest {
 
       assertAllEqual(session.fingerprints());
       assertEquals(deleted, session.fingerprints().get(0));
-      assertEquals(Collections.singletonList("deleted " + id), guest.call(home -> guest.windowEvents));
+      assertEquals(Collections.singletonList("deleted " + id + " " + Protocol.HOST_ID),
+          guest.call(home -> guest.windowEvents));
       for (SessionHarness.Participant participant : session.participants()) {
         participant.edit(home -> assertNull(home.getHomeObjects().stream()
             .filter(o -> o.getId().equals(id)).findFirst().orElse(null)));

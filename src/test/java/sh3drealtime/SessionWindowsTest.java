@@ -268,12 +268,83 @@ class SessionWindowsTest {
 
     assertEquals(opening + 100, onEdt(() -> piece(hostHome).getX()));
     assertEquals(opening + 100, onEdt(() -> piece(guestHome).getX()));
-    String log = onEdt(() -> bar(guestHome).window.log.text());
-    assertTrue(log.contains("Another participant changed"), log);
+    String signal = "Alice is also changing \"" + newPiece().getName()
+        + "\"; their changes stay on the fields you don't touch";
+    assertTrue(onEdt(() -> bar(guestHome).window.log.text()).contains(signal));
+    assertEquals(signal, onEdt(() -> bar(guestHome).signal.getText()), "an info in the bar, behind the window");
   }
 
   @Test
-  void undoingTheMoveOfAPieceAnotherDeletedLogsThatNothingWasUndoneAndWhoDeletedIt() throws Exception {
+  void aPieceDeletedUnderAnEditWindowClosedWithOkIsAWarning() throws Exception {
+    Home guestHome = deleteUnderAnEditWindow(JOptionPane.OK_OPTION);
+
+    String signal = "Your changes to \"" + newPiece().getName() + "\" are lost: Alice deleted it";
+    await(() -> signal.equals(bar(guestHome).signal.getText()));
+    assertEquals("Session (1)", onEdt(() -> bar(guestHome).button.getText()));
+  }
+
+  @Test
+  void aPieceDeletedUnderAnEditWindowClosedWithCancelIsLoggedOnly() throws Exception {
+    Home guestHome = deleteUnderAnEditWindow(JOptionPane.CANCEL_OPTION);
+
+    String line = "Alice deleted \"" + newPiece().getName() + "\" while a window was open";
+    await(() -> bar(guestHome).window.log.text().contains(line));
+    assertEquals("", onEdt(() -> bar(guestHome).signal.getText()));
+    assertEquals("Session", onEdt(() -> bar(guestHome).button.getText()));
+  }
+
+  /** The host deletes the guest's piece under an edit window, as SH3D's, which then closes with {@code option}. */
+  private Home deleteUnderAnEditWindow(int option) throws Exception {
+    Home[] homes = hostAndGuest();
+    Home hostHome = homes[0];
+    Home guestHome = homes[1];
+    JOptionPane pane = onEdt(() -> new JOptionPane("Modify", JOptionPane.PLAIN_MESSAGE, JOptionPane.OK_CANCEL_OPTION));
+    JDialog window = onEdt(() -> {
+      guestHome.setSelectedItems(Collections.singletonList(piece(guestHome)));
+      JDialog dialog = pane.createDialog(frame(guestHome), "Modify furniture");
+      SwingUtilities.invokeLater(() -> dialog.setVisible(true));
+      return dialog;
+    });
+    await(window::isShowing);
+    onEdt(() -> {
+      hostHome.deletePieceOfFurniture(piece(hostHome));
+      return null;
+    });
+    await(() -> piece(guestHome) == null);
+    onEdt(() -> {
+      pane.setValue(option);
+      return null;
+    });
+    await(() -> !window.isShowing());
+    return guestHome;
+  }
+
+  @Test
+  void aCompleteUndoSaysNothing() throws Exception {
+    Home[] homes = hostAndGuest();
+    Home hostHome = homes[0];
+    Home guestHome = homes[1];
+    float x = onEdt(() -> piece(guestHome).getX());
+    onEdt(() -> {
+      guestHome.setSelectedItems(guestHome.getFurniture());
+      frames.get(guestHome).getHomeController().getPlanController().moveSelection(50, 0);
+      return null;
+    });
+    await(() -> piece(hostHome).getX() == x + 50);
+    int lines = onEdt(() -> bar(guestHome).window.log.getSize());
+
+    onEdt(() -> {
+      run(guestHome, ActionType.UNDO);
+      return null;
+    });
+
+    await(() -> piece(hostHome).getX() == x);
+    assertEquals(lines, onEdt(() -> bar(guestHome).window.log.getSize()));
+    assertEquals("", onEdt(() -> bar(guestHome).signal.getText()));
+  }
+
+  @Test
+  void undoingTheMoveOfAPieceAnotherDeletedWarnsThatNothingWasUndoneAndWhoDeletedIt() throws Exception {
     Home[] homes = hostAndGuest();
     Home hostHome = homes[0];
     Home guestHome = homes[1];
@@ -295,9 +366,10 @@ class SessionWindowsTest {
       return null;
     });
 
-    String log = onEdt(() -> bar(guestHome).window.log.text());
-    assertTrue(log.contains("Nothing undone; written or deleted since by others: " + newPiece().getName() + " (Alice)"),
-        log);
+    String signal = "Nothing to undo; written or deleted since by others: " + newPiece().getName() + " (Alice)";
+    assertTrue(onEdt(() -> bar(guestHome).window.log.text()).contains(signal));
+    assertEquals(signal, onEdt(() -> bar(guestHome).signal.getText()));
+    assertEquals("Session (1)", onEdt(() -> bar(guestHome).button.getText()));
   }
 
   @Test

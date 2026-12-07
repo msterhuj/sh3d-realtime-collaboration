@@ -221,14 +221,17 @@ final class Dialogs {
   }
 
   /**
-   * The outcome of an undo or redo, {@code action} "undo" or "redo", naming what others wrote with the names of
-   * {@code participants}.
+   * The outcome of a partial or ineffective undo or redo, {@code action} "undo" or "redo", naming what others wrote
+   * with the names of {@code participants}.
    */
   String describeUndo(String action, UndoOutcome outcome, Map<Integer, String> participants) {
     List<String> kept = new ArrayList<>();
     for (Map.Entry<Object, Integer> object : outcome.keptByOthers.entrySet()) {
       String author = participants.get(object.getValue());
       kept.add(text("keptBy", objectName(object.getKey()), author == null ? text("unknownAuthor") : author));
+    }
+    if (kept.isEmpty()) {
+      kept.add(text("keptBy", text("unknownObject"), text("unknownAuthor")));
     }
     return text(action + "." + outcome.effect, String.join(", ", kept));
   }

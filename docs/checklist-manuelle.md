@@ -105,18 +105,25 @@ Contenu fautif à importer : un fichier `.obj` qui commence par `<!DOCTYPE x>` (
 
 Pour chaque fenêtre (meuble, mur, pièce, polyligne, cote, texte, niveau, boussole, vue 3D) : l'ouvrir chez l'un, changer chez l'autre un champ que la fenêtre montre (position, couleur, hauteur…), puis changer un autre champ dans la fenêtre et valider.
 
-- [ ] Les deux changements restent, chez les deux participants ; le journal de celui qui avait la fenêtre ouverte dit qu'un autre a modifié l'objet (sauf pour la vue 3D, qui ne porte pas sur la sélection).
+- [ ] Les deux changements restent, chez les deux participants ; pendant que la fenêtre est ouverte, la barre de celui qui l'a ouverte montre derrière elle « Alice modifie aussi … » (sauf pour la vue 3D, qui ne porte pas sur la sélection).
 - [ ] Une porte reliée à un mur, déplacée le long du mur par l'autre pendant que sa fenêtre est ouverte : après OK, elle reste à la nouvelle position et reliée au mur.
-- [ ] Supprimer chez l'autre l'objet dont la fenêtre est ouverte, puis valider : rien ne réapparaît, aucun autre objet ne change, et le journal porte un avertissement après la fermeture. Pour la fenêtre de niveau (double-clic sur l'onglet), supprimer ce niveau : l'onglet voisin ne prend pas les valeurs saisies.
+- [ ] Supprimer chez l'autre l'objet dont la fenêtre est ouverte, puis valider : rien ne réapparaît, aucun autre objet ne change, et la barre avertit « Vos modifications de … sont perdues : Alice l'a supprimé ». Avec « Annuler » au lieu d'OK : une ligne au journal seulement. Pour la fenêtre de niveau (double-clic sur l'onglet), supprimer ce niveau : l'onglet voisin ne prend pas les valeurs saisies.
 - [ ] Annuler une fenêtre de modification pendant laquelle l'autre a modifié l'objet : rien ne part.
 
 ### Annulation filtrée
 
-- [ ] Bob déplace un meuble, Alice le déplace ailleurs ; Ctrl+Z chez Bob : le meuble reste chez tous là où Alice l'a mis ; le journal de Bob dit « Rien d'annulé » en nommant le meuble et Alice.
+- [ ] Bob déplace un meuble, Alice le déplace ailleurs ; Ctrl+Z chez Bob : le meuble reste chez tous là où Alice l'a mis ; la barre de Bob avertit « Rien à annuler » en nommant le meuble et Alice.
 - [ ] Bob supprime un mur joint à un autre ; Ctrl+Z chez Bob : le mur revient chez tous avec le même id, joint ; menu Édition, bouton de la barre d'outils et menu contextuel du plan font de même.
 - [ ] Bob ajoute un niveau, Alice y dessine un mur ; Ctrl+Z chez Bob : le niveau et le mur restent chez tous.
-- [ ] Bob renomme un meuble par sa fenêtre de modification, Alice change sa largeur ; Ctrl+Z chez Bob : le nom revient, la largeur d'Alice reste ; le journal dit « Annulé en partie ».
+- [ ] Bob renomme un meuble par sa fenêtre de modification, Alice change sa largeur ; Ctrl+Z chez Bob : le nom revient, la largeur d'Alice reste ; la barre dit « Annulation partielle » (info, sans compteur). Une annulation complète ne dit rien.
 
 ### Signalements
 
-_À compléter._
+- [ ] Chaque signalement de la barre porte l'icône de son niveau (info, avertissement, erreur) ; une info s'efface après 10 s ; un avertissement reste jusqu'au signalement suivant ou jusqu'à l'ouverture de la fenêtre « Session ».
+- [ ] Le bouton « Session (n) » compte les avertissements et erreurs arrivés fenêtre fermée, jamais les infos (arrivées, départs, exclusions) ; ouvrir la fenêtre le remet à « Session ».
+- [ ] Un clic sur le signalement ouvre la fenêtre « Session » sur sa ligne du journal.
+- [ ] Bob glisse longuement un meuble pendant qu'Alice le supprime : un seul avertissement chez Bob, « Votre modification de … est perdue : en conflit avec une suppression par Alice » ; chez Alice (hôte), une seule ligne « … de Bob refusée » au journal, rien dans la barre.
+- [ ] Alice part puis Bob reçoit un signalement sur ce qu'elle a fait (annulation sans effet) : il la nomme encore « Alice » (ou « Alice (2) » si c'était son nom désambiguïsé).
+- [ ] Invité coupé puis reconnecté : info « Reconnecté. Vos actions précédentes ne peuvent plus être annulées. » ; après une empreinte divergente, avertissement « Écart avec l'hôte : maison resynchronisée… ».
+- [ ] Chez l'hôte, un invité trop lent est coupé : info « Bob coupé : trop lent, il se reconnecte ».
+- [ ] Aucun dialogue pendant l'édition, sauf un contenu refusé (son propre ajout défait) et la fin de session.

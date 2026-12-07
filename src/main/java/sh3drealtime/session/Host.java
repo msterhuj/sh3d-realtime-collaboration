@@ -81,6 +81,12 @@ public final class Host {
 
     /** Own changes whose content was refused were taken back, never sent. */
     void contentsRefused(List<RefusedContent> refused);
+
+    /** {@code count} operations of guest {@code guest} were refused, in one batch. */
+    void operationsRefused(int guest, int count);
+
+    /** A content guest {@code guest} sent was refused. */
+    void contentRefused(int guest, ContentCheck.Refusal refusal);
   }
 
   private final Home home;
@@ -121,6 +127,11 @@ public final class Host {
       @Override
       public void refused(Contents.Peer peer, byte[] sha1, ContentCheck.Refusal refusal) {
         peer.connection.send(Protocol.frame(CONTENT_REFUSED, out -> Contents.writeRefusal(out, sha1, refusal)));
+        for (GuestLink guest : guests) {
+          if (guest.peer == peer) {
+            listener.contentRefused(guest.id, refusal);
+          }
+        }
       }
     });
     this.edt = edt;
@@ -408,6 +419,7 @@ public final class Host {
           out.writeLong(received.opId);
           Codec.writeOps(out, refused);
         }));
+        listener.operationsRefused(received.guest.id, refused.size());
       }
       broadcast(received.guest.id, received.opId, applied.get(i));
       changed |= !applied.get(i).isEmpty();

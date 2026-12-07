@@ -88,11 +88,29 @@ public final class SyncedHome {
   public interface ModalWindows {
     boolean modalWindowShown();
 
-    /** Another participant changed {@code object}, selected, while a modal window was shown; once per window. */
-    void editedUnderModalWindow(Object object);
+    /**
+     * Participant {@code author}, or {@link UndoOutcome#UNKNOWN_AUTHOR}, changed {@code object}, selected, while a
+     * modal window was shown; once per window.
+     */
+    void editedUnderModalWindow(Object object, int author);
 
-    /** Another participant deleted {@code object}, selected while a modal window was shown; told once it closed. */
-    void deletedUnderModalWindow(Object object);
+    /**
+     * Participant {@code author}, or {@link UndoOutcome#UNKNOWN_AUTHOR}, deleted {@code object}, selected while a
+     * modal window was shown; told once it closed.
+     */
+    void deletedUnderModalWindow(Object object, int author);
+  }
+
+  /** What a refusal of the host tells about this participant's changes it did not apply. */
+  public interface Conflicts {
+    /**
+     * A change of this participant to {@code object} lost to participant {@code author}, who deleted it, or its level
+     * or group; once per object deleted here.
+     */
+    void conflictLost(Object object, int author);
+
+    /** A creation of this participant was refused: its id is {@code object}'s, created by another first. */
+    void duplicateRefused(Object object);
   }
 
   private final Home home;
@@ -135,10 +153,12 @@ public final class SyncedHome {
   private final Map<Entry, Object[][]> opening = new HashMap<>();
   /** The selected level was deleted under a modal window, whose writes to levels are then stale. */
   private boolean selectedLevelDeleted;
-  /** Selected objects deleted under a modal window, told once it closed. */
-  private final List<Object> deletedUnderWindow = new ArrayList<>();
+  /** Selected objects deleted under a modal window, with who deleted them, told once it closed. */
+  private final Map<Object, Integer> deletedUnderWindow = new LinkedHashMap<>();
   /** Who deleted each object no longer tracked. Weak: once SH3D's undo stack drops one, nothing can add it back. */
   private final Map<HomeObject, Integer> deletedBy = new WeakHashMap<>();
+  /** Objects deleted by others already told lost to a conflict. */
+  private final Set<HomeObject> lostTold = Collections.newSetFromMap(new WeakHashMap<>());
   /** Objects others deleted that were written to since the last collection, as by an undo. */
   private final Set<HomeObject> touchedDetached = new LinkedHashSet<>();
   private final PropertyChangeListener listener =
@@ -276,9 +296,7 @@ public final class SyncedHome {
     if (windowClosed) {
       opening.clear();
       selectedLevelDeleted = false;
-      for (Object object : deletedUnderWindow) {
-        windows.deletedUnderModalWindow(object);
-      }
+      deletedUnderWindow.forEach(windows::deletedUnderModalWindow);
       deletedUnderWindow.clear();
     }
     return ops;
@@ -339,7 +357,7 @@ public final class SyncedHome {
       known = new Object[entry.groups.length][];
       opening.put(entry, known);
       if (isSelected(entry.object)) {
-        windows.editedUnderModalWindow(entry.object);
+        windows.editedUnderModalWindow(entry.object, author);
       }
     }
     if (known[group] == null) {
@@ -1008,10 +1026,12 @@ public final class SyncedHome {
 
   /**
    * Aligns on the authoritative state the host sent back for operations of {@code opId} it did not apply, except
-   * where a later local write is pending: the host orders it after this state.
+   * where a later local write is pending: the host orders it after this state. Tells {@code conflicts} what lost.
    */
-  public void align(List<Op> refusals, long opId) {
+  public void align(List<Op> refusals, long opId, Conflicts conflicts) {
     checkCollected();
+    Map<String, HomeObject> lost = new LinkedHashMap<>();
+    List<String> duplicates = new ArrayList<>();
     startApplying(UNKNOWN);
     try {
       Set<String> creating = creations(refusals);
@@ -1022,6 +1042,14 @@ public final class SyncedHome {
           continue;
         }
         Entry entry = entries.get(op.id);
+        if (entry == null && !(op instanceof CustomProperty)) {
+          HomeObject deleted = deletedByOther(op.id);
+          if (deleted != null && lostTold.add(deleted)) {
+            lost.put(op.id, deleted);
+          }
+        } else if (op instanceof Creation && existence != null) {
+          duplicates.add(op.id);
+        }
         if (op instanceof Deletion) {
           delete(op.id);
         } else if (op instanceof Creation) {
@@ -1042,6 +1070,26 @@ public final class SyncedHome {
     } finally {
       finishApplying();
     }
+    for (Map.Entry<String, HomeObject> object : lost.entrySet()) {
+      Entry back = entries.get(object.getKey());
+      conflicts.conflictLost(back == null ? object.getValue() : back.object, deletedBy.get(object.getValue()));
+    }
+    for (String id : duplicates) {
+      Entry kept = entries.get(id);
+      if (kept != null) {
+        conflicts.duplicateRefused(kept.object);
+      }
+    }
+  }
+
+  /** The object with this id another participant deleted here, or null. */
+  private HomeObject deletedByOther(String id) {
+    for (Map.Entry<HomeObject, Integer> deleted : deletedBy.entrySet()) {
+      if (deleted.getValue() >= 0 && deleted.getKey().getId().equals(id)) {
+        return deleted.getKey();
+      }
+    }
+    return null;
   }
 
   /**
@@ -1309,8 +1357,8 @@ public final class SyncedHome {
     } else if (windowShown && selectedLevel != null) {
       selectedLevelDeleted = true;
     }
-    applying = false;
     refreshStructure();
+    applying = false;
     selectedLevel = null;
     windowShown = false;
     selection = Collections.emptyList();
@@ -1806,6 +1854,9 @@ public final class SyncedHome {
         Placement placement = placement(entry.object);
         if (placement == null) {
           untrack(entry);
+          if (applying) {
+            deleted((HomeObject) entry.object);
+          }
         } else {
           entry.groups[CONTAINER_GROUP] = container(placement);
           entry.creation = entry.kind.readCreation(entry.object);
@@ -1825,7 +1876,7 @@ public final class SyncedHome {
 
   private void untrack(Entry entry) {
     if (windowShown && isSelected(entry.object)) {
-      deletedUnderWindow.add(entry.object);
+      deletedUnderWindow.put(entry.object, author);
     }
     entries.remove(entry.id);
     heldEntries.remove(entry.id);
