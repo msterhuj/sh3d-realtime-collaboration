@@ -4,7 +4,7 @@
 
 **Blocked by:** 07
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Création des quatre classes de meuble à partir d'un `PieceOfFurniture`, `DoorOrWindow`, `Light` ou `ShelfUnit` écrit par le plugin, qui porte les champs de création
 - [x] Tous les groupes de la table, avec leurs conditions (`resizable`, `texturable`, `horizontallyRotatable`)

@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Tout modèle est réécrit dans un zip neuf, même à fichier unique, puis contrôlé en une seule passe par entrée
 - [x] Bornes par contenu : 64 Mio décompressés (octets réels comptés), 256 entrées, noms de 1 024 octets au plus ; 2²⁶ px par image, lus dans l'en-tête sans décoder

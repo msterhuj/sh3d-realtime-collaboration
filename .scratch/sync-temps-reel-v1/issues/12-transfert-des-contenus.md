@@ -4,7 +4,7 @@
 
 **Blocked by:** 06
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Identité par le SHA-1 de SH3D (entrées triées, sans noms ni `LICENSE.TXT`), recalculé sans le package `io` ; unité de transfert selon les 4 règles de `writeHome`
 - [x] Catalogue par défaut désigné par id + empreinte ; octets transférés seulement en cas d'écart

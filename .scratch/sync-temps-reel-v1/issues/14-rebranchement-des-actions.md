@@ -4,7 +4,7 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Dans un `invokeLater` lancé depuis `init()`, `UNDO`, `REDO`, `SAVE`, `SAVE_AS`, `SAVE_AND_COMPRESS` et `CLOSE` sont remplacées dans l'`ActionMap` par des actions qui délèguent tout à l'originale et encadrent `actionPerformed` par « avant » et « après »
 - [x] Chaque bouton de la barre de menus, de la barre d'outils et des menus contextuels qui portait l'originale est réaffecté avec un décorateur public du même type ; libellés et état actif suivent

@@ -4,7 +4,7 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Création portant la classe (liste fermée), les champs de création et tous les groupes ; appliquée avec le même code qu'une modification ; index porté et ramené dans les bornes
 - [x] Suppression par id ; sans effet sur un objet absent ; une suppression reçue s'applique toujours et purge les écritures en attente de l'objet

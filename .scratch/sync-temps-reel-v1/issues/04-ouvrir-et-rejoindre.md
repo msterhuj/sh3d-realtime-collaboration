@@ -4,7 +4,7 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Menu « Session » avant Aide : « Ouvrir au réseau… » / « Fermer au réseau » (une action dont le libellé change), « Rejoindre… », « Quitter la session » (invité seulement) ; rien dans la barre d'outils
 - [x] Dialogue d'ouverture : nom affiché, port (7654 par défaut, mémorisé) ; un port occupé ramène au dialogue

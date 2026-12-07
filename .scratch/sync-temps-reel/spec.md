@@ -1,6 +1,6 @@
 # Spec v1 : édition temps réel d'une maison partagée Sweet Home 3D
 
-Status: ready-for-agent
+Status: resolved
 
 Issue de la [carte](map.md) : chaque décision ci-dessous renvoie à son ticket ou à son ADR, qui portent le détail et les faits mesurés. Vocabulaire : [GLOSSARY.md](../../GLOSSARY.md). Groupes de propriétés : [table de propriétés](table-proprietes.md).
 

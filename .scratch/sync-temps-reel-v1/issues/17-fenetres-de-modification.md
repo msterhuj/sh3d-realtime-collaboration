@@ -4,7 +4,7 @@
 
 **Blocked by:** 08, 10
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Mode fenêtre : une fenêtre modale est affichée, testé à chaque salve et avant d'appliquer une valeur distante (simulable dans le harnais)
 - [x] Pendant ce mode, la première valeur distante qui touche une paire (objet, groupe) fait mémoriser la valeur connue de la paire avant d'être appliquée

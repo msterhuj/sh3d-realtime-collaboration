@@ -4,7 +4,7 @@
 
 **Blocked by:** 03, 04
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] `HELLO` (identifiant fixe du protocole, version du plugin, `Home.CURRENT_VERSION`, nom affiché) ; `HELLO` et le refus de version ont une forme figée pour toujours
 - [x] `CHALLENGE` (nonce, envoyé même sans mot de passe), `AUTH` = HMAC-SHA256(mot de passe, nonce), comparé en temps constant ; un `AUTH` raté attend 1 s avant de répondre

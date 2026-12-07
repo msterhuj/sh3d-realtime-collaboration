@@ -4,7 +4,7 @@
 
 **Blocked by:** 04, 14
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Au premier lot distant appliqué après chaque passage de `modified` à false, bascule aller-retour de `HomeEnvironment.VIDEO_QUALITY` sous le drapeau d'application distante, puis `setModified(true)` ; la comparaison n'envoie rien
 - [x] L'encadrement de `SAVE*` et `CLOSE` note le dernier `seq` appliqué au clonage ; si un `seq` plus récent a été appliqué quand `modified` passe à false, rebascule dans un `invokeLater`

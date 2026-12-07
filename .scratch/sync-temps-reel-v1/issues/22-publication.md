@@ -4,7 +4,7 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] CI GitHub Actions : build et tests à chaque push et pull request
 - [x] Une release GitHub publie le `.sh3p`

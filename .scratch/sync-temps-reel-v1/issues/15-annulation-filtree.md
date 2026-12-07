@@ -4,7 +4,7 @@
 
 **Blocked by:** 08, 10, 14
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Marqueur « moi / un autre » par paire (objet, groupe) et par existence : écriture locale → moi ; opération reçue, refus, état complet → un autre
 - [x] « Avant » envoie la salve locale en attente ; SH3D annule tel quel ; « après » ne garde une nouvelle valeur (ou une existence) que si le dernier écrivain est « moi », sinon remet la valeur connue sans envoi ; le reste part comme une modification locale

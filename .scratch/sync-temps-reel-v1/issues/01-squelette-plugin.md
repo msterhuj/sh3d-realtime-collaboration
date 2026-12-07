@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Gradle avec wrapper, un seul module à la racine, bytecode Java 8 compilé depuis un JDK récent, aucune dépendance d'exécution
 - [x] Compilation contre le jar officiel SH3D 7.5, téléchargé par le build et vérifié par un SHA-256 fixé dans le dépôt

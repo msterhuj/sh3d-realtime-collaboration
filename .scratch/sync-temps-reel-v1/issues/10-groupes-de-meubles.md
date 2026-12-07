@@ -4,7 +4,7 @@
 
 **Blocked by:** 09
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Chaque meuble porte un groupe « conteneur » (parent, index) ; l'index est lu dans une table construite une fois par passe, jamais par `indexOf` sur chaque meuble
 - [x] Un groupe est créé avec ses enfants (créés dans la salve ou retirés de leur conteneur) ; un conteneur inconnu entraîne un refus

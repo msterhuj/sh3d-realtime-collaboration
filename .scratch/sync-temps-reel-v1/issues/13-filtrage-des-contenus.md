@@ -4,7 +4,7 @@
 
 **Blocked by:** 02, 04, 12
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] L'émetteur passe la fonction de contrôle hors de l'EDT avant l'annonce ; sur un échec, il se refuse l'ajout hors pile d'annulation, par le code des refus, et rien ne part
 - [x] Budget unique de la maison partagée chez l'hôte : 1 Gio et 4 096 contenus, réservé à l'annonce, jamais décompté ; chaque entrée comptée à la réception, un dépassement de l'annonce coupe la connexion

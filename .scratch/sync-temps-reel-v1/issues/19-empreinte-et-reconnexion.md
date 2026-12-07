@@ -4,7 +4,7 @@
 
 **Blocked by:** 05, 06, 12
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Empreinte toutes les 10 s quand rien n'est en attente : hash de l'état synchronisé au `seq` courant, objet par objet dans un ordre stable, sans l'ordre des collections ; un écart fait journaliser puis reconnecter
 - [x] Déclencheurs de reconnexion : erreur de socket, 15 s de silence, `BYE` `LENT`, empreinte divergente ; pas de reconnexion sur départ de l'hôte, contenu refusé, refus de version, mot de passe faux, `EXCLU`

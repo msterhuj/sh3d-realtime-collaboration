@@ -4,7 +4,7 @@
 
 **Blocked by:** 07
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Tous les groupes de la table pour `Wall`, `Room`, `Polyline`, `DimensionLine` et `Label`, dans l'ordre de la table
 - [x] Murs : un groupe par extrémité avec sa jonction, un groupe pour l'arc ; une jonction vers un id inconnu devient `null` ; motif de mur par nom (inconnu : ignoré)

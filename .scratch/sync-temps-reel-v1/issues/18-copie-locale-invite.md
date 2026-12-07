@@ -4,7 +4,7 @@
 
 **Blocked by:** 04, 16
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Chemin : `<Documents>/Sweet Home 3D Realtime/<nom du fichier de l'hôte ou « Maison partagée »> <AAAA-MM-JJ HHhMM>.sh3d`, suffixe ` (2)`… en cas de collision, jamais rien d'écrasé ; Documents selon l'OS (`FileSystemView` sous Windows, `~/Documents` sinon `~` ailleurs)
 - [x] L'état complet porte le nom du fichier de l'hôte ; à l'arrivée, `setName`, première écriture, ajout aux maisons récentes

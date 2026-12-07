@@ -4,7 +4,7 @@
 
 **Blocked by:** 05, 18
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Barre de session dans le `BorderLayout.SOUTH` du panneau de contenu du `HomePane`, absente hors session : rôle et état à gauche (« Hôte · 3 participants », « Invité chez Alice · connecté », « Reconnexion… 1:12 ») ; chemin de la copie locale au centre chez l'invité, cliquable, en rouge sur échec ; bouton « Session » à droite
 - [x] Fenêtre « Session » non modale, une par fenêtre en session : participants (hôte marqué, « vous », doublons « Alice (2) ») puis le journal

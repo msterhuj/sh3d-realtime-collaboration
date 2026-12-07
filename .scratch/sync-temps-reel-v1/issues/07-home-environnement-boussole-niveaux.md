@@ -4,7 +4,7 @@
 
 **Blocked by:** 06
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Tous les groupes de la table pour `Home`, `HomeEnvironment`, `Compass` et `Level` ; ce que la table marque comme vue ou non synchronisé reste local
 - [x] Propriétés du `Home` comparées à chaque envoi ; propriétés personnalisées (une clé = un groupe) sur tous les objets et sur le `Home`, hors `com.eteks.sweethome3d.*`, `*.detachedView*` et clés du plugin

@@ -4,7 +4,7 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Harnais : un hôte et N invités, chacun avec son exécuteur qui tient lieu d'EDT ; le test modifie le modèle, attend que tout soit calme, puis compare les empreintes de tous les participants
 - [x] Transport minimal : trames préfixées par leur longueur, `TCP_NODELAY`, fil de lecture et fil d'écriture par connexion, `HELLO`/`WELCOME` sans mot de passe

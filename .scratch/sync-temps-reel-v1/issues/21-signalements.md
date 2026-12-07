@@ -4,7 +4,7 @@
 
 **Blocked by:** 13, 15, 17, 19, 20
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Trois niveaux : tout au journal ; la barre pour ce qui change sous les yeux ; un dialogue seulement en fin de session ou quand une action de l'utilisateur est défaite
 - [x] Zone de message de la barre : dernier message avec icône de niveau ; une info s'efface après 10 s ; un avertissement reste jusqu'au message suivant ou à l'ouverture de la fenêtre « Session » ; compteur des avertissements et erreurs non lus sur le bouton ; un clic ouvre la fenêtre « Session » sur la ligne du journal

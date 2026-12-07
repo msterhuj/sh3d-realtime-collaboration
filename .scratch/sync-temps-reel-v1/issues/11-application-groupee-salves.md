@@ -4,7 +4,7 @@
 
 **Blocked by:** 06
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Le récepteur applique d'un bloc toutes les salves en attente : la dernière valeur par (objet, groupe), dans l'ordre des `seq`, puis les acquittements de chacune
 - [x] Créations, suppressions et refus gardent leur sens quand plusieurs salves sont fusionnées
