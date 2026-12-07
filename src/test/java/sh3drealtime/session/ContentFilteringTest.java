@@ -307,6 +307,56 @@ class ContentFilteringTest {
     }
   }
 
+  @Test
+  void aGroupWaitsForTheCheckOfItsNewPiece() throws Exception {
+    Content model = ContentTransferTest.multiPartModel(1 << 10);
+    try (SessionHarness session = withChair(1)) {
+      SessionHarness.Participant guest = session.guest(1);
+      String chair = guest.call(home -> home.getFurniture().get(0).getId());
+      HomePieceOfFurniture piece = guest.importedPiece(model, null);
+      CountDownLatch release = blockChecks();
+      try {
+        guest.edit(home -> {
+          home.addPieceOfFurniture(piece);
+          FurnitureGroupTest.group(guest, home, chair, piece.getId());
+        });
+        guest.edit(home -> home.getEnvironment().setGroundColor(0x123456));
+
+        await(() -> session.host().call(home -> home.getEnvironment().getGroundColor()) == 0x123456);
+        assertEquals(chair, FurnitureGroupTest.structure(session.host()), "waits for its check");
+      } finally {
+        release.countDown();
+      }
+
+      session.awaitCalm();
+      for (SessionHarness.Participant participant : session.participants()) {
+        assertEquals("(" + chair + "," + piece.getId() + ")", FurnitureGroupTest.structure(participant));
+      }
+      assertAllEqual(session.fingerprints());
+    }
+  }
+
+  @Test
+  void aGroupLosesItsFaultyNewPieceAndKeepsTheOthers() throws Exception {
+    Content faulty = faulty("sofa.obj");
+    try (SessionHarness session = withChair(1)) {
+      SessionHarness.Participant guest = session.guest(1);
+      String chair = guest.call(home -> home.getFurniture().get(0).getId());
+      HomePieceOfFurniture piece = guest.importedPiece(faulty, null);
+      guest.edit(home -> {
+        home.addPieceOfFurniture(piece);
+        FurnitureGroupTest.group(guest, home, chair, piece.getId());
+      });
+
+      assertEquals(Arrays.asList("joined", "withdrawn DOCTYPE Imported"), guest.awaitEvents(2));
+      session.awaitCalm();
+      for (SessionHarness.Participant participant : session.participants()) {
+        assertEquals("(" + chair + ")", FurnitureGroupTest.structure(participant));
+      }
+      assertAllEqual(session.fingerprints());
+    }
+  }
+
   /** Blocks {@link Contents#CHECKS}, where every content is checked, until the returned latch is released. */
   private static CountDownLatch blockChecks() throws InterruptedException {
     CountDownLatch checking = new CountDownLatch(1);

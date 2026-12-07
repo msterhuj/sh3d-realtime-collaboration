@@ -1,9 +1,13 @@
 package sh3drealtime.sync;
 
+import static sh3drealtime.sync.PropertyTable.CONTAINER;
+
 import com.eteks.sweethome3d.model.CollectionEvent;
 import com.eteks.sweethome3d.model.CollectionListener;
 import com.eteks.sweethome3d.model.Home;
+import com.eteks.sweethome3d.model.HomeFurnitureGroup;
 import com.eteks.sweethome3d.model.HomeObject;
+import com.eteks.sweethome3d.model.HomePieceOfFurniture;
 import com.eteks.sweethome3d.model.Level;
 import com.eteks.sweethome3d.model.UserPreferences;
 import java.beans.PropertyChangeListener;
@@ -40,6 +44,7 @@ import sh3drealtime.sync.Op.Deletion;
 import sh3drealtime.sync.Op.Update;
 import sh3drealtime.sync.PropertyTable.Group;
 import sh3drealtime.sync.PropertyTable.Kind;
+import sh3drealtime.sync.PropertyTable.Property;
 import sh3drealtime.sync.PropertyTable.Type;
 import sh3drealtime.sync.PropertyTable.UnknownReference;
 
@@ -47,7 +52,8 @@ import sh3drealtime.sync.PropertyTable.UnknownReference;
  * A home as the session sees it: the known copy of every synchronized object and (object, group) pair, the
  * detection of local changes by comparison with it (ADR 0005), and the application of remote operations and
  * refusals. Confined to the executor standing in for the EDT. The objects of fixed kinds (home, environment,
- * compass) are compared at every collection rather than on events.
+ * compass) are compared at every collection rather than on events. The container of each piece of furniture and the
+ * children of each group are read from a table of the home's furniture, built again after its structure changes.
  *
  * <p>A local change that may not go yet, as it uses a content still checked, is held: left out of the known copy
  * and of each collection until one takes it, or it is withdrawn. Remote values of a held pair go to the known copy
@@ -61,6 +67,9 @@ public final class SyncedHome {
     @Override
     public void write(byte[] b, int off, int len) {}
   };
+
+  /** The index of {@link PropertyTable#CONTAINER} in the groups of furniture. */
+  private static final int CONTAINER_GROUP = 0;
 
   private final Home home;
   private final UserPreferences preferences;
@@ -78,6 +87,14 @@ public final class SyncedHome {
   private final Map<String, HomeObject> heldCreations = new LinkedHashMap<>();
   /** Ids of the entries with a pair or custom property written here and not collected yet. */
   private final Set<String> heldEntries = new HashSet<>();
+  /** The home's furniture by id, children before their group; null once a piece was added or removed. */
+  private Map<String, Placement> placements;
+  /** Whether the known containers and children may be out of date. */
+  private boolean structureChanged = true;
+  /** Built pieces whose group comes later in the operations being applied, by id. */
+  private final Map<String, Built> waiting = new HashMap<>();
+  /** Ids of the pieces moved here whose new container was not collected yet. */
+  private final Set<String> moved = new LinkedHashSet<>();
   private boolean applying;
   /** The level the user looks at, restored after each application. */
   private Level selectedLevel;
@@ -101,7 +118,7 @@ public final class SyncedHome {
   public void trackHome() {
     for (Kind collection : Kind.values()) {
       if (!collection.fixed && collection.collection == collection) {
-        for (Object object : collection.objects(home)) {
+        for (Object object : collection.isFurniture() ? furniture() : collection.objects(home)) {
           HomeObject homeObject = (HomeObject) object;
           Kind kind = Kind.of(homeObject);
           track(homeObject.getId(), homeObject, kind, kind.readCreation(homeObject));
@@ -134,31 +151,27 @@ public final class SyncedHome {
   public List<Op> collect(Predicate<Op> ready) {
     List<Op> ops = new ArrayList<>();
     for (String id : removed) {
-      if (!added.containsKey(id)) {
-        untrack(entries.get(id));
+      Entry entry = entries.get(id);
+      if (added.containsKey(id) || entry == null) {
+        continue;
+      }
+      // A piece removed but still in the home went into another group, or left one.
+      if (entry.kind.isFurniture() && placement(entry.object) != null) {
+        moved.add(id);
+      } else {
+        untrack(entry);
         ops.add(new Deletion(id));
       }
     }
-    Map<String, HomeObject> creations = new LinkedHashMap<>(heldCreations);
+    Map<String, HomeObject> creations = new LinkedHashMap<>();
+    for (HomeObject object : heldCreations.values()) {
+      if (inHome(object)) {
+        creations.put(object.getId(), object);
+      }
+    }
     heldCreations.clear();
     for (HomeObject object : added.values()) {
-      String id = object.getId();
-      Kind kind = Kind.of(object);
-      Entry known = entries.get(id);
-      if (known != null && removed.contains(id) && known.kind == kind) {
-        // Deleted then added back within one batch, as by undo: compared like any touched object.
-        ((HomeObject) known.object).removePropertyChangeListener(listener);
-        known.object = object;
-        object.addPropertyChangeListener(listener);
-        touched.add(id);
-      } else {
-        if (known != null) {
-          // A second object with a known id replaces the known one here; the host refuses it if the id is in use there.
-          untrack(known);
-          removeSilently((HomeObject) known.object, known.kind);
-        }
-        creations.put(id, object);
-      }
+      add(object, creations);
     }
     removed.clear();
     added.clear();
@@ -183,16 +196,27 @@ public final class SyncedHome {
       }
     }
     for (Map.Entry<String, List<Op>> state : states.entrySet()) {
-      HomeObject object = creations.get(state.getKey());
-      track(object.getId(), object, Kind.of(object), ((Creation) state.getValue().get(0)).creation);
+      Creation creation = (Creation) state.getValue().get(0);
+      Entry entry = track(creation.id, creations.get(creation.id), creation.kind, creation.creation);
+      if (creation.kind.isFurniture()) {
+        entry.groups[CONTAINER_GROUP] = creation.groups[CONTAINER_GROUP];
+      }
       ops.addAll(state.getValue());
     }
+    refreshStructure();
+    moved.retainAll(entries.keySet());
     Set<String> compared = new LinkedHashSet<>(touched);
     compared.addAll(heldEntries);
-    for (String id : compared) {
+    compared.addAll(moved);
+    for (String id : withGroups(compared)) {
       Entry entry = entries.get(id);
       if (entry != null && !entry.kind.fixed) {
         compare(entry, ops, ready);
+        Op move = new Update(entry.kind, id, CONTAINER_GROUP, entry.groups[CONTAINER_GROUP]);
+        if (moved.contains(id) && ready.test(move) && !namesHeld(move)) {
+          ops.add(move);
+          moved.remove(id);
+        }
       }
     }
     touched.clear();
@@ -234,8 +258,13 @@ public final class SyncedHome {
   /** The creation of an object not tracked, and its custom properties. */
   private List<Op> stateOf(HomeObject object) {
     Kind kind = Kind.of(object);
-    return new Entry(object.getId(), object, kind, kind.readCreation(object))
-        .state(kind.collection.objects(home).indexOf(object));
+    Entry entry = new Entry(object.getId(), object, kind, kind.readCreation(object));
+    if (!kind.isFurniture()) {
+      return entry.state(kind.collection.objects(home).indexOf(object));
+    }
+    Placement placement = placement(object);
+    entry.groups[CONTAINER_GROUP] = container(placement);
+    return entry.state(placement.index);
   }
 
   /**
@@ -249,7 +278,7 @@ public final class SyncedHome {
     try {
       for (HomeObject object : new ArrayList<>(heldCreations.values())) {
         // One deleted with a level withdrawn before it is gone already.
-        if (heldCreations.get(object.getId()) == object) {
+        if (heldCreations.get(object.getId()) == object && inHome(object)) {
           for (Op op : stateOf(object)) {
             if (refused.test(op)) {
               heldCreations.remove(object.getId());
@@ -274,6 +303,45 @@ public final class SyncedHome {
       }
     } finally {
       finishApplying();
+    }
+  }
+
+  /**
+   * Puts an object added locally in {@code creations}, after the new pieces of a group, whose creations come first; a
+   * piece already tracked was moved.
+   */
+  private void add(HomeObject object, Map<String, HomeObject> creations) {
+    String id = object.getId();
+    Kind kind = Kind.of(object);
+    Entry known = entries.get(id);
+    if (kind.isFurniture()) {
+      if (placement(object) == null) {
+        return; // Gone again, with its group.
+      } else if (known != null && known.object == object) {
+        moved.add(id);
+        return;
+      } else if (known == null && object instanceof HomeFurnitureGroup) {
+        for (HomePieceOfFurniture child : ((HomeFurnitureGroup) object).getFurniture()) {
+          add(child, creations);
+        }
+      }
+    }
+    if (known != null && removed.contains(id) && known.kind == kind) {
+      // Deleted then added back within one batch, as by undo: compared like any touched object.
+      ((HomeObject) known.object).removePropertyChangeListener(listener);
+      known.object = object;
+      object.addPropertyChangeListener(listener);
+      touched.add(id);
+      if (kind.isFurniture()) {
+        moved.add(id);
+      }
+    } else {
+      if (known != null) {
+        // A second object with a known id replaces the known one here; the host refuses it if the id is in use there.
+        untrack(known);
+        removeSilently((HomeObject) known.object, known.kind);
+      }
+      creations.put(id, object);
     }
   }
 
@@ -317,7 +385,12 @@ public final class SyncedHome {
     List<Object> objects = new ArrayList<>();
     for (Kind kind : Kind.values()) {
       if (kind.fixed || kind.collection == kind) {
-        objects.addAll(kind.objects(home));
+        for (Object object : kind.objects(home)) {
+          objects.add(object);
+          if (object instanceof HomeFurnitureGroup) {
+            objects.addAll(((HomeFurnitureGroup) object).getAllFurniture());
+          }
+        }
       }
     }
     return objects;
@@ -332,7 +405,8 @@ public final class SyncedHome {
       List<Op> state = new ArrayList<>();
       Object[][] groups = new Object[kind.groups.size()][];
       for (int g = 0; g < groups.length; g++) {
-        groups[g] = kind.groups.get(g).read(object);
+        Group group = kind.groups.get(g);
+        groups[g] = group == CONTAINER ? new Object[group.properties.length] : group.read(object);
       }
       state.add(new Creation(kind, id, 0, kind.readCreation(object), groups));
       for (Map.Entry<String, Object> property : PropertyTable.readCustom(object).entrySet()) {
@@ -377,12 +451,15 @@ public final class SyncedHome {
    * group) pair once, with its last value. Consecutive batches merge into runs; a batch starts a new run when it
    * creates an object the run already names, or names an object or a level the run deletes.
    *
-   * <p>A run applies outside any undoable edit: creations, then groups, then deletions, levels before other objects.
-   * The groups of an object are written in table order, whichever batch they come from, and a group SH3D resets
-   * silently is written again last. What pending local writes contradict is skipped; a deletion always applies unless
-   * a local creation of the object is pending. The authoritative state of each operation that cannot apply goes to its batch's refusals: the whole
-   * object for an id already in use, of another kind, or a group naming an unknown level; its absence for an unknown
-   * id or a creation naming an unknown level. Local changes must be collected first.
+   * <p>A run applies outside any undoable edit: creations, then moves of furniture between groups, then groups, then
+   * deletions, levels before other objects and furniture groups before their children. A furniture group is created
+   * with its children: those created before it in the run, and existing ones taken from their container. The groups
+   * of an object are written in table order, whichever batch they come from, and a group SH3D resets silently is
+   * written again last. What pending local writes contradict is skipped; a deletion always applies unless a local
+   * creation of the object is pending; a group left empty is deleted. The authoritative state of each operation that
+   * cannot apply goes to its batch's refusals: the whole object for an id already in use, of another kind, or a group
+   * naming an unknown level or container; its absence for an unknown id or a creation naming an unknown level or
+   * container. Local changes must be collected first.
    *
    * @param refusals receives one list per batch
    * @return per batch, the operations applied or without effect, refusals and values overwritten by a later batch
@@ -427,7 +504,16 @@ public final class SyncedHome {
   private void applyRun(List<List<Op>> batches, List<List<Op>> applied, List<List<Op>> refusals) {
     startApplying();
     try {
+      Set<String> creating = new HashSet<>();
+      for (List<Op> batch : batches) {
+        for (Op op : batch) {
+          if (op instanceof Creation) {
+            creating.add(op.id);
+          }
+        }
+      }
       List<Creation> created = new ArrayList<>();
+      Map<String, Integer> batchOfCreation = new HashMap<>();
       for (int b = 0; b < batches.size(); b++) {
         for (Op op : batches.get(b)) {
           if (op instanceof Creation) {
@@ -436,15 +522,21 @@ public final class SyncedHome {
               refusals.get(b).addAll(state(entry));
             } else if (!pendingExistence.containsKey(op.id)) {
               try {
-                create((Creation) op);
+                create((Creation) op, creating, child -> child.pending[CONTAINER_GROUP] != 0);
                 applied.get(b).add(op);
                 created.add((Creation) op);
+                batchOfCreation.put(op.id, b);
               } catch (UnknownReference e) {
                 refusals.get(b).add(new Deletion(op.id));
               }
             }
           }
         }
+      }
+      for (Built orphan : dropWaiting()) {
+        int b = batchOfCreation.get(orphan.creation.id);
+        applied.get(b).remove(orphan.creation);
+        refusals.get(b).add(new Deletion(orphan.creation.id));
       }
       // A joint to a wall created later in the run resolved to null: written again now that the run's walls exist.
       for (Creation creation : created) {
@@ -471,32 +563,54 @@ public final class SyncedHome {
           }
         }
       }
+      List<Op> moves = new ArrayList<>();
       Map<String, List<Op>> writes = new LinkedHashMap<>();
       Map<Op, Integer> batchOf = new IdentityHashMap<>();
       for (int b = 0; b < batches.size(); b++) {
         for (Op op : batches.get(b)) {
           if (lastWrites.get(pair(op)) == op) {
-            writes.computeIfAbsent(op.id, id -> new ArrayList<>()).add(op);
+            if (isMove(op)) {
+              moves.add(op);
+            } else {
+              writes.computeIfAbsent(op.id, id -> new ArrayList<>()).add(op);
+            }
             batchOf.put(op, b);
           }
         }
       }
-      for (List<Op> ops : writes.values()) {
+      // Each at its final index, the lowest first, among the pieces that keep their order.
+      moves.sort(Comparator.comparingInt(op -> (Integer) ((Update) op).values[1]));
+      for (Op op : moves) {
+        Entry entry = entries.get(op.id);
+        if (entry == null || write(entry, op, 0)) {
+          applied.get(batchOf.get(op)).add(op);
+        } else {
+          refusals.get(batchOf.get(op)).addAll(state(entry));
+        }
+      }
+      List<List<Op>> objects = new ArrayList<>(writes.values());
+      objects.sort(Comparator.comparingInt(ops -> groupDepth(ops.get(0).id)));
+      for (List<Op> ops : objects) {
         ops.sort(Comparator.comparingInt(op -> op instanceof Update ? ((Update) op).group : Integer.MAX_VALUE));
         Entry entry = entries.get(ops.get(0).id);
         Set<Integer> written = new HashSet<>();
         for (Op op : ops) {
+          int b = batchOf.get(op);
+          if (entry == null) {
+            // Deleted by this run as a group left empty, like everywhere it applies.
+            applied.get(b).add(op);
+            continue;
+          }
           if (op instanceof Update && entry.pending[((Update) op).group] == 0) {
             written.add(((Update) op).group);
           }
-          int b = batchOf.get(op);
           if (write(entry, op, 0)) {
             applied.get(b).add(op);
           } else {
             refusals.get(b).addAll(state(entry));
           }
         }
-        for (int g = 0; !written.isEmpty() && g < entry.groups.length; g++) {
+        for (int g = 0; entry != null && !written.isEmpty() && g < entry.groups.length; g++) {
           if (entry.kind.groups.get(g).resetByOthers && !written.contains(g)) {
             write(entry, new Update(entry.kind, entry.id, g, entry.groups[g]), Long.MAX_VALUE);
           }
@@ -515,6 +629,13 @@ public final class SyncedHome {
     }
   }
 
+  /** A furniture group's depth in the home, so that it is written before its children; others come after. */
+  private int groupDepth(String id) {
+    Entry entry = entries.get(id);
+    Placement placement = entry == null || entry.kind != Kind.FURNITURE_GROUP ? null : placement(entry.object);
+    return placement == null ? Integer.MAX_VALUE : placement.depth;
+  }
+
   /**
    * Aligns on the authoritative state the host sent back for operations of {@code opId} it did not apply, except
    * where a later local write is pending: the host orders it after this state.
@@ -523,6 +644,8 @@ public final class SyncedHome {
     checkCollected();
     startApplying();
     try {
+      Set<String> creating = creations(refusals);
+      Predicate<Entry> stays = child -> child.pending[CONTAINER_GROUP] > opId;
       for (Op op : refusals) {
         Long existence = pendingExistence.get(op.id);
         if (existence != null && existence > opId) {
@@ -534,17 +657,18 @@ public final class SyncedHome {
         } else if (op instanceof Creation) {
           try {
             if (entry != null) {
-              replace(entry, (Creation) op, opId);
+              replace(entry, (Creation) op, opId, creating, stays);
             } else {
-              create((Creation) op);
+              create((Creation) op, creating, stays);
             }
           } catch (UnknownReference e) {
-            // Unknown here too: a later batch deletes the object, or brings its level.
+            // Unknown here too: a later batch deletes the object, or brings its level or its group.
           }
         } else if (entry != null && (!(op instanceof Update) || entry.kind == ((Update) op).kind)) {
           write(entry, op, opId);
         }
       }
+      dropWaiting();
     } finally {
       finishApplying();
     }
@@ -583,6 +707,8 @@ public final class SyncedHome {
     List<Op> creations = new ArrayList<>();
     List<Op> writes = new ArrayList<>();
     Map<String, Map<String, Object>> custom = new HashMap<>();
+    Set<String> creating = creations(state);
+    Predicate<Entry> stays = child -> written.contains(Arrays.asList(child.id, CONTAINER_GROUP));
     startApplying();
     try {
       for (Op op : state) {
@@ -599,9 +725,9 @@ public final class SyncedHome {
               deletions.add(new Deletion(op.id));
             } else {
               try {
-                create(authoritative);
+                create(authoritative, creating, stays);
               } catch (UnknownReference e) {
-                // The state creates levels before what they hold.
+                // The state creates levels before what they hold, and children before their group.
               }
             }
           } else {
@@ -617,6 +743,7 @@ public final class SyncedHome {
           custom.get(op.id).put(((CustomProperty) op).key, ((CustomProperty) op).value);
         }
       }
+      dropWaiting();
       for (Map.Entry<String, Map<String, Object>> object : custom.entrySet()) {
         Entry entry = entries.get(object.getKey());
         if (entry == null) {
@@ -628,12 +755,15 @@ public final class SyncedHome {
           merge(entry, new CustomProperty(entry.id, key, object.getValue().get(key)), written, writes);
         }
       }
-      for (Entry entry : new ArrayList<>(entries.values())) {
+      List<Entry> remaining = new ArrayList<>(entries.values());
+      // Children before their group.
+      remaining.sort(Comparator.comparingInt(entry -> -depth(entry)));
+      for (Entry entry : remaining) {
         if (entries.get(entry.id) != entry || custom.containsKey(entry.id)) {
           continue;
         }
         if (created.contains(entry.id)) {
-          creations.addAll(state(entry));
+          creations.addAll(entry.state(index(entry)));
         } else {
           delete(entry.id);
         }
@@ -646,7 +776,12 @@ public final class SyncedHome {
     }
     List<Op> resent = new ArrayList<>(deletions);
     resent.addAll(creations);
-    resent.addAll(writes);
+    for (Op op : writes) {
+      Entry entry = entries.get(op.id);
+      // At its index once the state is applied, which may have placed others before it.
+      resent.add(isMove(op) && entry != null
+          ? new Update(entry.kind, op.id, CONTAINER_GROUP, entry.groups[CONTAINER_GROUP]) : op);
+    }
     return resent;
   }
 
@@ -675,7 +810,7 @@ public final class SyncedHome {
 
   /**
    * From the known copy: every group of the fixed objects, then one creation per object, kind by kind in home order,
-   * each followed by its custom properties.
+   * children before their furniture group, each followed by its custom properties.
    */
   public List<Op> fullState() {
     List<Op> ops = new ArrayList<>();
@@ -685,11 +820,13 @@ public final class SyncedHome {
       }
       ops.addAll(entry.customOps());
     }
+    refreshStructure();
     for (Kind kind : Kind.values()) {
       if (!kind.fixed && kind.collection == kind) {
-        List<?> objects = kind.objects(home);
+        List<?> objects = kind.isFurniture() ? furniture() : kind.objects(home);
         for (int i = 0; i < objects.size(); i++) {
-          ops.addAll(entries.get(((HomeObject) objects.get(i)).getId()).state(i));
+          Entry entry = entries.get(((HomeObject) objects.get(i)).getId());
+          ops.addAll(entry.state(kind.isFurniture() ? index(entry) : i));
         }
       }
     }
@@ -698,11 +835,19 @@ public final class SyncedHome {
 
   /** A hash of the synchronized state, object by object in id order, ignoring collection order. */
   public String fingerprint() {
+    refreshStructure();
     try {
       MessageDigest digest = MessageDigest.getInstance("SHA-1");
       DataOutputStream out = new DataOutputStream(new DigestOutputStream(NULL_OUTPUT, digest));
       for (Entry entry : new TreeMap<>(entries).values()) {
         for (Op op : entry.state(0)) {
+          if (op instanceof Creation && entry.kind.isFurniture()) {
+            Creation creation = (Creation) op;
+            Object[][] groups = creation.groups.clone();
+            groups[CONTAINER_GROUP] = new Object[] {groups[CONTAINER_GROUP][0], 0};
+            op = new Creation(creation.kind, creation.id, 0,
+                creation.kind == Kind.FURNITURE_GROUP ? new Object[] {null} : creation.creation, groups);
+          }
           Codec.write(out, op);
         }
       }
@@ -736,11 +881,16 @@ public final class SyncedHome {
   private void collectionChanged(CollectionEvent<HomeObject> event) {
     HomeObject object = event.getItem();
     String id = object.getId();
+    if (object instanceof HomePieceOfFurniture) {
+      placements = null;
+      structureChanged = true;
+    }
     if (applying) {
-      // A deletion SH3D cascades from an applied one, as deleting a level deletes the objects at that level.
+      // A deletion SH3D cascades from an applied one, as deleting a level deletes the objects at that level. Furniture
+      // also moves between groups: what is gone is found once applied.
       Entry entry = entries.get(id);
       if (event.getType() == CollectionEvent.Type.DELETE) {
-        if (entry != null && entry.object == object) {
+        if (entry != null && entry.object == object && !entry.kind.isFurniture()) {
           untrack(entry);
         }
         heldCreations.remove(id, object);
@@ -775,8 +925,9 @@ public final class SyncedHome {
   }
 
   /**
-   * Restores the level the user looked at, unless it is gone, then re-reads the known copy of the fixed objects and
-   * of every object touched while applying, SH3D's cascades included.
+   * Restores the level the user looked at, unless it is gone, then re-reads the known copy of the fixed objects, of
+   * the furniture's structure, and of every object touched while applying and the groups holding it, SH3D's cascades
+   * included.
    */
   private void finishApplying() {
     if (home.getLevels().contains(selectedLevel)) {
@@ -784,7 +935,8 @@ public final class SyncedHome {
     }
     selectedLevel = null;
     applying = false;
-    for (String id : touchedWhileApplying) {
+    refreshStructure();
+    for (String id : withGroups(touchedWhileApplying)) {
       Entry entry = entries.get(id);
       if (entry != null) {
         entry.readGroups();
@@ -805,7 +957,7 @@ public final class SyncedHome {
         : Collections.singletonList(op);
   }
 
-  /** The id an operation names, and the levels its values name. */
+  /** The id an operation names, and the levels, furniture groups and children its values name. */
   private static Set<String> names(Op op) {
     Set<String> names = new HashSet<>();
     names.add(op.id);
@@ -814,31 +966,43 @@ public final class SyncedHome {
       for (int g = 0; g < creation.groups.length; g++) {
         addLevels(names, creation.kind.groups.get(g), creation.groups[g]);
       }
+      if (creation.kind.isFurniture()) {
+        addContainer(names, creation.groups[CONTAINER_GROUP]);
+      }
+      if (creation.kind == Kind.FURNITURE_GROUP) {
+        for (Object child : (Object[]) creation.creation[0]) {
+          names.add((String) child);
+        }
+      }
     } else if (op instanceof Update) {
       Update update = (Update) op;
       addLevels(names, update.kind.groups.get(update.group), update.values);
+      if (isMove(op)) {
+        addContainer(names, update.values);
+      }
     }
     return names;
   }
 
-  /** The ids of the levels and walls the values of {@code op} name. */
+  /** The ids of the objects the values of {@code op} name. */
   private static Set<String> references(Op op) {
     Set<String> ids = new HashSet<>();
     if (op instanceof Creation) {
       Creation creation = (Creation) op;
+      addReferences(ids, creation.kind.creation, creation.creation);
       for (int g = 0; g < creation.groups.length; g++) {
-        addReferences(ids, creation.kind.groups.get(g), creation.groups[g]);
+        addReferences(ids, creation.kind.groups.get(g).properties, creation.groups[g]);
       }
     } else if (op instanceof Update) {
       Update update = (Update) op;
-      addReferences(ids, update.kind.groups.get(update.group), update.values);
+      addReferences(ids, update.kind.groups.get(update.group).properties, update.values);
     }
     return ids;
   }
 
-  private static void addReferences(Set<String> ids, Group group, Object[] values) {
+  private static void addReferences(Set<String> ids, Property[] properties, Object[] values) {
     for (int i = 0; i < values.length; i++) {
-      group.properties[i].type.addReferences(values[i], ids);
+      properties[i].type.addReferences(values[i], ids);
     }
   }
 
@@ -850,10 +1014,31 @@ public final class SyncedHome {
     }
   }
 
+  private static void addContainer(Set<String> names, Object[] container) {
+    if (container[0] != null) {
+      names.add((String) container[0]);
+    }
+  }
+
+  private static boolean isMove(Op op) {
+    return op instanceof Update && ((Update) op).kind.isFurniture() && ((Update) op).group == CONTAINER_GROUP;
+  }
+
+  /** The ids of the creations among {@code ops}. */
+  private static Set<String> creations(List<Op> ops) {
+    Set<String> ids = new HashSet<>();
+    for (Op op : ops) {
+      if (op instanceof Creation) {
+        ids.add(op.id);
+      }
+    }
+    return ids;
+  }
+
   /**
    * Writes an update or a custom property unless a local write later than {@code opId} is pending on it.
    *
-   * @return false if it names an unknown level
+   * @return false if it names an unknown level or container
    */
   private boolean write(Entry entry, Op op, long opId) {
     if (op instanceof CustomProperty) {
@@ -870,6 +1055,9 @@ public final class SyncedHome {
     }
     Update update = (Update) op;
     if (entry.pending[update.group] <= opId) {
+      if (isMove(update)) {
+        return move((HomePieceOfFurniture) entry.object, update.values);
+      }
       Group group = entry.kind.groups.get(update.group);
       try {
         Object[] values = group.resolve(home, preferences, update.values);
@@ -885,32 +1073,129 @@ public final class SyncedHome {
     return true;
   }
 
+  /** The object's state, a furniture group's preceded by its children's. */
   private List<Op> state(Entry entry) {
-    return entry.state(entry.kind.collection.objects(home).indexOf(entry.object));
+    List<Op> ops = new ArrayList<>();
+    if (entry.object instanceof HomeFurnitureGroup) {
+      for (HomePieceOfFurniture child : ((HomeFurnitureGroup) entry.object).getFurniture()) {
+        Entry known = entries.get(child.getId());
+        if (known != null) {
+          ops.addAll(state(known));
+        }
+      }
+    }
+    ops.addAll(entry.state(index(entry)));
+    return ops;
   }
 
-  /** Adds the object, then writes its groups: adding gives it the selected level, its level group then fixes it. */
-  private Entry create(Creation creation) throws UnknownReference {
+  /** Its index in its collection, or in its container for a piece of furniture. */
+  private int index(Entry entry) {
+    if (entry.kind.isFurniture()) {
+      refreshStructure();
+      return (Integer) entry.groups[CONTAINER_GROUP][1];
+    }
+    return entry.kind.collection.objects(home).indexOf(entry.object);
+  }
+
+  /**
+   * Builds the object, adds it, then writes its groups: adding gives it the selected level, its level group then
+   * fixes it. A piece whose group is in {@code creating} but not built yet waits for it, built: a group takes its
+   * children from those waiting and from the home, except those that {@code stay}, and its groups are written before
+   * theirs.
+   *
+   * @return its entry, null while it waits for its group
+   * @throws UnknownReference for an unknown level or container, or a group left without children
+   */
+  private Entry create(Creation creation, Set<String> creating, Predicate<Entry> stays) throws UnknownReference {
+    Kind kind = creation.kind;
     Object[][] values = new Object[creation.groups.length][];
     for (int g = 0; g < values.length; g++) {
-      values[g] = creation.kind.groups.get(g).resolve(home, preferences, creation.groups[g]);
+      values[g] = kind.groups.get(g).resolve(home, preferences, creation.groups[g]);
     }
-    HomeObject object = creation.kind.create(creation.id, creation.creation, values, preferences);
-    Kind collection = creation.kind.collection;
-    collection.add(home, object, Math.max(0, Math.min(creation.index, collection.objects(home).size())));
-    for (int g = 0; g < values.length; g++) {
-      creation.kind.groups.get(g).write(object, values[g]);
+    if (!kind.isFurniture()) {
+      HomeObject object = kind.create(creation.id, creation.creation, values, preferences);
+      kind.add(home, object, Math.max(0, Math.min(creation.index, kind.objects(home).size())));
+      for (int g = 0; g < values.length; g++) {
+        kind.groups.get(g).write(object, values[g]);
+      }
+      return track(creation.id, object, kind, creation.creation);
     }
-    return track(creation.id, object, creation.kind, creation.creation);
+    String parentId = (String) creation.groups[CONTAINER_GROUP][0];
+    HomeFurnitureGroup parent = group(parentId);
+    if (parentId != null && parent == null && !creating.contains(parentId)) {
+      throw new UnknownReference(parentId);
+    }
+    Built built = new Built(creation, values);
+    Object[] fields = creation.creation;
+    if (kind == Kind.FURNITURE_GROUP) {
+      List<HomePieceOfFurniture> children = new ArrayList<>();
+      for (Object childId : (Object[]) creation.creation[0]) {
+        Built child = waiting.remove(childId);
+        Entry known = entries.get(childId);
+        if (child != null) {
+          built.children.add(child);
+          children.add((HomePieceOfFurniture) child.object);
+        } else if (known != null && known.kind.isFurniture() && placement(known.object) != null && !stays.test(known)
+            && (parent == null || !contains((HomePieceOfFurniture) known.object, parent))) {
+          detach((HomePieceOfFurniture) known.object);
+          children.add((HomePieceOfFurniture) known.object);
+        }
+      }
+      if (children.isEmpty()) {
+        throw new UnknownReference(creation.id);
+      }
+      fields = new Object[] {children};
+    }
+    built.object = kind.create(creation.id, fields, values, preferences);
+    if (parentId != null && parent == null) {
+      waiting.put(creation.id, built);
+      return null;
+    }
+    place((HomePieceOfFurniture) built.object, parent, (Integer) creation.groups[CONTAINER_GROUP][1]);
+    return writeGroups(built);
+  }
+
+  /** Writes the groups of a piece just placed, then tracks it, then does the same for the children it took waiting. */
+  private Entry writeGroups(Built built) {
+    Kind kind = built.creation.kind;
+    for (int g = 0; g < built.values.length; g++) {
+      if (g != CONTAINER_GROUP) {
+        kind.groups.get(g).write(built.object, built.values[g]);
+      }
+    }
+    Entry entry = track(built.creation.id, built.object, kind, built.creation.creation);
+    for (Built child : built.children) {
+      writeGroups(child);
+    }
+    return entry;
+  }
+
+  /** The pieces left waiting for a group never built; forgotten. */
+  private List<Built> dropWaiting() {
+    List<Built> orphans = new ArrayList<>(waiting.values());
+    waiting.clear();
+    return orphans;
   }
 
   /**
    * Replaces a local object by the authoritative one, keeping the groups and custom properties a write later than
-   * {@code opId} owns.
+   * {@code opId} owns. A furniture group is updated in place: its children come before it, each replaced in it.
    */
-  private void replace(Entry local, Creation authoritative, long opId) throws UnknownReference {
-    Object[][] groups = authoritative.groups.clone();
+  private void replace(Entry local, Creation authoritative, long opId, Set<String> creating, Predicate<Entry> stays)
+      throws UnknownReference {
     boolean sameKind = local.kind == authoritative.kind;
+    if (sameKind && local.kind == Kind.FURNITURE_GROUP) {
+      for (int g = 0; g < authoritative.groups.length; g++) {
+        write(local, new Update(local.kind, local.id, g, authoritative.groups[g]), opId);
+      }
+      for (String key : new ArrayList<>(local.custom.keySet())) {
+        if (local.pendingCustom.getOrDefault(key, 0L) <= opId) {
+          PropertyTable.writeCustom(local.object, key, null);
+        }
+      }
+      return;
+    }
+    Object[][] groups = authoritative.groups.clone();
     for (int g = 0; sameKind && g < groups.length; g++) {
       if (local.pending[g] > opId) {
         groups[g] = local.groups[g];
@@ -918,7 +1203,10 @@ public final class SyncedHome {
     }
     delete(local.id);
     Entry entry = create(new Creation(authoritative.kind, authoritative.id, authoritative.index,
-        authoritative.creation, groups));
+        authoritative.creation, groups), creating, stays);
+    if (entry == null) {
+      return;
+    }
     for (int g = 0; sameKind && g < groups.length; g++) {
       if (local.pending[g] > opId) {
         entry.pending[g] = local.pending[g];
@@ -932,22 +1220,190 @@ public final class SyncedHome {
     }
   }
 
-  /** Deletes the object if present; its pending writes go with its entry. */
+  /** Deletes the object if present, a furniture group with its children; their pending writes go with their entry. */
   private void delete(String id) {
     Entry entry = entries.get(id);
     if (entry != null && !entry.kind.fixed) {
       untrack(entry);
+      if (entry.object instanceof HomeFurnitureGroup) {
+        for (HomePieceOfFurniture child : ((HomeFurnitureGroup) entry.object).getAllFurniture()) {
+          Entry known = entries.get(child.getId());
+          if (known != null && known.object == child) {
+            untrack(known);
+          }
+        }
+      }
       removeSilently((HomeObject) entry.object, entry.kind);
     }
   }
 
   private void removeSilently(HomeObject object, Kind kind) {
+    if (kind.isFurniture()) {
+      detach((HomePieceOfFurniture) object);
+    } else {
+      boolean wasApplying = applying;
+      applying = true;
+      try {
+        kind.collection.remove(home, object);
+      } finally {
+        applying = wasApplying;
+      }
+    }
+  }
+
+  /**
+   * Moves a piece to {@code container}, keeping its level at the top of the home as SH3D's ungrouping does.
+   *
+   * @return false if the group is unknown, or is the piece or one of its children
+   */
+  private boolean move(HomePieceOfFurniture piece, Object[] container) {
+    String parentId = (String) container[0];
+    HomeFurnitureGroup parent = group(parentId);
+    if (parentId != null && (parent == null || contains(piece, parent))) {
+      return false;
+    }
+    Placement placement = placement(piece);
+    int size = (parent == null ? home.getFurniture() : parent.getFurniture()).size();
+    int index = (Integer) container[1];
+    if (placement == null || placement.parent == parent && Math.min(index, size - 1) == placement.index) {
+      return true;
+    }
+    Level level = piece.getLevel();
+    detach(piece);
+    place(piece, parent, index);
+    if (parent == null) {
+      piece.setLevel(level);
+    }
+    return true;
+  }
+
+  /** Adds a piece to the home or to a group, at {@code index} within bounds. */
+  private void place(HomePieceOfFurniture piece, HomeFurnitureGroup parent, int index) {
+    if (parent == null) {
+      home.addPieceOfFurniture(piece, Math.max(0, Math.min(index, home.getFurniture().size())));
+    } else {
+      home.addPieceOfFurnitureToGroup(piece, parent, Math.max(0, Math.min(index, parent.getFurniture().size())));
+    }
+  }
+
+  /**
+   * Takes a piece out of the home; a group it would leave empty goes instead, untracked, since SH3D refuses an empty
+   * group. Without effect on a piece already out.
+   */
+  private void detach(HomePieceOfFurniture piece) {
+    Placement placement = placement(piece);
+    if (placement != null && placement.parent != null && placement.parent.getFurniture().size() == 1) {
+      Entry group = entries.get(placement.parent.getId());
+      if (group != null && group.object == placement.parent) {
+        untrack(group);
+      }
+      detach(placement.parent);
+      return;
+    }
     boolean wasApplying = applying;
     applying = true;
     try {
-      kind.collection.remove(home, object);
+      home.deletePieceOfFurniture(piece);
     } finally {
       applying = wasApplying;
+    }
+  }
+
+  /** The furniture group of this id in the home, or null. */
+  private HomeFurnitureGroup group(String id) {
+    Entry entry = id == null ? null : entries.get(id);
+    return entry != null && entry.object instanceof HomeFurnitureGroup && placement(entry.object) != null
+        ? (HomeFurnitureGroup) entry.object : null;
+  }
+
+  /** True if {@code piece} is {@code group} or holds it. */
+  private boolean contains(HomePieceOfFurniture piece, HomeFurnitureGroup group) {
+    for (Placement placement = placement(group); placement != null; placement = placement(placement.parent)) {
+      if (placement.piece == piece) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Where the piece is in the home, or null if it is not. */
+  private Placement placement(Object piece) {
+    if (placements == null) {
+      placements = new LinkedHashMap<>();
+      place(home.getFurniture(), null, 0);
+    }
+    Placement placement = piece == null ? null : placements.get(((HomeObject) piece).getId());
+    return placement != null && placement.piece == piece ? placement : null;
+  }
+
+  private void place(List<HomePieceOfFurniture> furniture, HomeFurnitureGroup parent, int depth) {
+    for (int i = 0; i < furniture.size(); i++) {
+      HomePieceOfFurniture piece = furniture.get(i);
+      if (piece instanceof HomeFurnitureGroup) {
+        place(((HomeFurnitureGroup) piece).getFurniture(), (HomeFurnitureGroup) piece, depth + 1);
+      }
+      placements.put(piece.getId(), new Placement(piece, parent, i, depth));
+    }
+  }
+
+  private static Object[] container(Placement placement) {
+    return new Object[] {placement.parent == null ? null : placement.parent.getId(), placement.index};
+  }
+
+  /** False for a piece gone with its group, which SH3D removes without an event for each piece. */
+  private boolean inHome(HomeObject object) {
+    return !(object instanceof HomePieceOfFurniture) || placement(object) != null;
+  }
+
+  /** The home's furniture, children before their group. */
+  private List<HomePieceOfFurniture> furniture() {
+    placement(null);
+    List<HomePieceOfFurniture> furniture = new ArrayList<>();
+    for (Placement placement : placements.values()) {
+      furniture.add(placement.piece);
+    }
+    return furniture;
+  }
+
+  /** How deep a piece of furniture is in groups; 0 for any other object. */
+  private int depth(Entry entry) {
+    Placement placement = entry.kind.isFurniture() ? placement(entry.object) : null;
+    return placement == null ? 0 : placement.depth;
+  }
+
+  /** {@code ids}, each followed by the furniture groups holding it, whose derived values may have changed. */
+  private Set<String> withGroups(Set<String> ids) {
+    Set<String> all = new LinkedHashSet<>();
+    for (String id : ids) {
+      all.add(id);
+      Entry entry = entries.get(id);
+      Placement placement = entry != null && entry.kind.isFurniture() ? placement(entry.object) : null;
+      for (; placement != null && placement.parent != null; placement = placement(placement.parent)) {
+        all.add(placement.parent.getId());
+      }
+    }
+    return all;
+  }
+
+  /**
+   * After the furniture's structure changed: re-reads the known container of every piece and children of every
+   * group, and stops tracking the pieces gone from the home with their group or level.
+   */
+  private void refreshStructure() {
+    if (!structureChanged) {
+      return;
+    }
+    structureChanged = false;
+    for (Entry entry : new ArrayList<>(entries.values())) {
+      if (entry.kind.isFurniture()) {
+        Placement placement = placement(entry.object);
+        if (placement == null) {
+          untrack(entry);
+        } else {
+          entry.groups[CONTAINER_GROUP] = container(placement);
+          entry.creation = entry.kind.readCreation(entry.object);
+        }
+      }
     }
   }
 
@@ -972,7 +1428,9 @@ public final class SyncedHome {
     final String id;
     Object object;
     final Kind kind;
-    final Object[] creation;
+    /** A group's children change: re-read with the structure. */
+    Object[] creation;
+    /** A piece's container is not read here but with the structure. */
     final Object[][] groups;
     /** Per group, the last unacknowledged opId that wrote it, or 0. */
     final long[] pending;
@@ -997,7 +1455,7 @@ public final class SyncedHome {
     /** Reads the known copy again from the object, but its held pairs and custom properties. */
     void readGroups() {
       for (int g = 0; g < groups.length; g++) {
-        if (!held[g]) {
+        if (!held[g] && kind.groups.get(g) != CONTAINER) {
           groups[g] = kind.groups.get(g).read(object);
         }
       }
@@ -1066,6 +1524,9 @@ public final class SyncedHome {
     List<Op> diff() {
       List<Op> ops = new ArrayList<>();
       for (int g = 0; g < groups.length; g++) {
+        if (kind.groups.get(g) == CONTAINER) {
+          continue;
+        }
         Object[] values = kind.groups.get(g).read(object);
         if (!Arrays.deepEquals(values, groups[g])) {
           ops.add(new Update(kind, id, g, values));
@@ -1096,6 +1557,34 @@ public final class SyncedHome {
         ops.add(new CustomProperty(id, property.getKey(), property.getValue()));
       }
       return ops;
+    }
+  }
+
+  /** Where a piece of furniture is: its group, null at the top of the home, its index there and its depth. */
+  private static final class Placement {
+    final HomePieceOfFurniture piece;
+    final HomeFurnitureGroup parent;
+    final int index;
+    final int depth;
+
+    Placement(HomePieceOfFurniture piece, HomeFurnitureGroup parent, int index, int depth) {
+      this.piece = piece;
+      this.parent = parent;
+      this.index = index;
+      this.depth = depth;
+    }
+  }
+
+  /** A piece of furniture built from its creation, with its resolved groups and the waiting children it took. */
+  private static final class Built {
+    final Creation creation;
+    final Object[][] values;
+    final List<Built> children = new ArrayList<>();
+    HomeObject object;
+
+    Built(Creation creation, Object[][] values) {
+      this.creation = creation;
+      this.values = values;
     }
   }
 }
