@@ -40,7 +40,7 @@ import org.xml.sax.ext.DefaultHandler2;
 public final class ContentCheck {
 
   /** Closed list of refusal codes, sent by name on the wire. {@link #BUDGET} is decided by the caller. */
-  public enum Reason { TAILLE, ENTREES, NOM, PIXELS, IMAGE_ILLISIBLE, DOCTYPE, REFERENCE_EXTERNE, LWS, BUDGET }
+  public enum Reason { SIZE, ENTRIES, NAME, PIXELS, UNREADABLE_IMAGE, DOCTYPE, EXTERNAL_REFERENCE, LWS, BUDGET }
 
   public static final class Entry {
     public final String name;
@@ -59,7 +59,7 @@ public final class ContentCheck {
     /** -1 when the reason has no measure. */
     public final long measured;
     public final long limit;
-    /** The offending reference for {@link Reason#REFERENCE_EXTERNE}, else null. */
+    /** The offending reference for {@link Reason#EXTERNAL_REFERENCE}, else null. */
     public final String reference;
 
     public Refusal(Reason reason, String entry, long measured, long limit, String reference) {
@@ -123,7 +123,7 @@ public final class ContentCheck {
         for (Entry rest : entries.subList(i + 1, entries.size())) {
           total += drain(rest.data);
         }
-        return new Refusal(Reason.TAILLE, entry.name, total, MAX_BYTES, null);
+        return new Refusal(Reason.SIZE, entry.name, total, MAX_BYTES, null);
       }
       zipOut.putNextEntry(new ZipEntry(entry.name));
       data.writeTo(zipOut);
@@ -155,21 +155,21 @@ public final class ContentCheck {
         crossing = names.get(i);
       }
     }
-    return crossing == null ? null : new Refusal(Reason.TAILLE, crossing, total, MAX_BYTES, null);
+    return crossing == null ? null : new Refusal(Reason.SIZE, crossing, total, MAX_BYTES, null);
   }
 
   private static Refusal checkNames(List<String> names) {
     if (names.size() > MAX_ENTRIES) {
-      return new Refusal(Reason.ENTREES, null, names.size(), MAX_ENTRIES, null);
+      return new Refusal(Reason.ENTRIES, null, names.size(), MAX_ENTRIES, null);
     }
     Set<String> distinct = new HashSet<>();
     for (String name : names) {
       int nameBytes = name.getBytes(StandardCharsets.UTF_8).length;
       if (nameBytes > MAX_NAME_BYTES) {
-        return new Refusal(Reason.NOM, name, nameBytes, MAX_NAME_BYTES, null);
+        return new Refusal(Reason.NAME, name, nameBytes, MAX_NAME_BYTES, null);
       }
       if (!distinct.add(name)) {
-        return new Refusal(Reason.NOM, name, -1, -1, null);
+        return new Refusal(Reason.NAME, name, -1, -1, null);
       }
     }
     return null;
@@ -224,7 +224,7 @@ public final class ContentCheck {
   }
 
   private static Refusal externalReference(String name, URL base, String reference, String resolved) {
-    return escapes(base, resolved) ? new Refusal(Reason.REFERENCE_EXTERNE, name, -1, -1, reference) : null;
+    return escapes(base, resolved) ? new Refusal(Reason.EXTERNAL_REFERENCE, name, -1, -1, reference) : null;
   }
 
   /**
@@ -377,14 +377,14 @@ public final class ContentCheck {
       }
       reader = readers.next();
     } catch (RuntimeException ex) {
-      return new Refusal(Reason.IMAGE_ILLISIBLE, name, -1, -1, null);
+      return new Refusal(Reason.UNREADABLE_IMAGE, name, -1, -1, null);
     }
     try {
       reader.setInput(in, true, true);
       long pixels = (long) reader.getWidth(0) * reader.getHeight(0);
       return pixels > MAX_IMAGE_PIXELS ? new Refusal(Reason.PIXELS, name, pixels, MAX_IMAGE_PIXELS, null) : null;
     } catch (IOException | RuntimeException ex) {
-      return new Refusal(Reason.IMAGE_ILLISIBLE, name, -1, -1, null);
+      return new Refusal(Reason.UNREADABLE_IMAGE, name, -1, -1, null);
     } finally {
       reader.dispose();
     }

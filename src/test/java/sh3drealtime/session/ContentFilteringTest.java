@@ -152,7 +152,7 @@ class ContentFilteringTest {
       SessionHarness.Participant guest = session.guest(1);
       String refused = add(guest, guest.importedPiece(tooManyEntries, null));
 
-      assertEquals(Arrays.asList("joined", "withdrawn ENTREES Imported"), guest.awaitEvents(2));
+      assertEquals(Arrays.asList("joined", "withdrawn ENTRIES Imported"), guest.awaitEvents(2));
       session.awaitCalm();
       assertEquals(Collections.emptyList(), session.requests(guest), "requested of the guest");
       assertNowhere(session, refused);

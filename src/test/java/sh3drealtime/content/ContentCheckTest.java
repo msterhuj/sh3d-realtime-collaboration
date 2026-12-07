@@ -76,7 +76,7 @@ class ContentCheckTest {
     Refusal refusal = check(Arrays.asList(
         new Entry("a.obj", zeros(max - 10)), new Entry("b.bin", zeros(11)), new Entry("c.bin", zeros(100))), "a.obj");
 
-    assertRefusal(refusal, Reason.TAILLE, "b.bin", max + 101, max);
+    assertRefusal(refusal, Reason.SIZE, "b.bin", max + 101, max);
   }
 
   @Test
@@ -84,22 +84,22 @@ class ContentCheckTest {
     long max = 64L << 20;
     assertNull(ContentCheck.checkAnnounced(Arrays.asList("a.obj", "b.bin"), new long[] {max - 10, 10}));
     assertRefusal(ContentCheck.checkAnnounced(Arrays.asList("a.obj", "b.bin", "c.bin"),
-        new long[] {Long.MAX_VALUE, Long.MAX_VALUE, 1}), Reason.TAILLE, "a.obj", Long.MAX_VALUE, max);
+        new long[] {Long.MAX_VALUE, Long.MAX_VALUE, 1}), Reason.SIZE, "a.obj", Long.MAX_VALUE, max);
     List<String> names = new ArrayList<>();
     for (int i = 0; i < 257; i++) {
       names.add(String.valueOf(i));
     }
-    assertRefusal(ContentCheck.checkAnnounced(names, new long[257]), Reason.ENTREES, null, 257, 256);
+    assertRefusal(ContentCheck.checkAnnounced(names, new long[257]), Reason.ENTRIES, null, 257, 256);
     String name1025 = repeat("\u00e9", 512) + "a";
-    assertRefusal(ContentCheck.checkAnnounced(Arrays.asList(name1025), new long[1]), Reason.NOM, name1025, 1025, 1024);
+    assertRefusal(ContentCheck.checkAnnounced(Arrays.asList(name1025), new long[1]), Reason.NAME, name1025, 1025, 1024);
     assertRefusal(ContentCheck.checkAnnounced(Arrays.asList("a.obj", "a.obj"), new long[2]),
-        Reason.NOM, "a.obj", -1, -1);
+        Reason.NAME, "a.obj", -1, -1);
   }
 
   @Test
   void boundsEntryCount() throws IOException {
     assertNull(check(emptyEntries(256), "0"));
-    assertRefusal(check(emptyEntries(257), "0"), Reason.ENTREES, null, 257, 256);
+    assertRefusal(check(emptyEntries(257), "0"), Reason.ENTRIES, null, 257, 256);
   }
 
   @Test
@@ -108,13 +108,13 @@ class ContentCheckTest {
     assertNull(check(entries(name1024, new byte[0]), name1024));
 
     String name1025 = name1024 + "a";
-    assertRefusal(check(entries(name1025, new byte[0]), name1025), Reason.NOM, name1025, 1025, 1024);
+    assertRefusal(check(entries(name1025, new byte[0]), name1025), Reason.NAME, name1025, 1025, 1024);
   }
 
   @Test
   void refusesDuplicateEntryNames() throws IOException {
     assertRefusal(check(entries("a.obj", new byte[0], "a.obj", new byte[0]), "a.obj"),
-        Reason.NOM, "a.obj", -1, -1);
+        Reason.NAME, "a.obj", -1, -1);
   }
 
   @Test
@@ -129,7 +129,7 @@ class ContentCheckTest {
   @Test
   void refusesImageWhoseHeaderCannotBeRead() throws IOException {
     byte[] truncated = Arrays.copyOf(pngHeader(16, 16), 12);
-    assertRefusal(check(entries("icon.png", truncated), "icon.png"), Reason.IMAGE_ILLISIBLE, "icon.png", -1, -1);
+    assertRefusal(check(entries("icon.png", truncated), "icon.png"), Reason.UNREADABLE_IMAGE, "icon.png", -1, -1);
   }
 
   @Test
@@ -179,10 +179,10 @@ class ContentCheckTest {
   void refusesObjMaterialLibrariesOutsideZipWhateverTheFormat() throws IOException {
     for (String ref : ESCAPING) {
       for (String obj : new String[] {"mtllib " + ref, "mtllib a.mtl\t" + ref, "v 1 2 3\r  MTLLIB a.mtl " + ref + " b"}) {
-        assertRefusal(check(entries("m.obj", obj.getBytes(UTF_8)), "m.obj"), Reason.REFERENCE_EXTERNE, "m.obj", ref);
+        assertRefusal(check(entries("m.obj", obj.getBytes(UTF_8)), "m.obj"), Reason.EXTERNAL_REFERENCE, "m.obj", ref);
       }
       byte[] dae = ("<?xml version='1.0'?>\n<COLLADA><!--\nmtllib " + ref + "\n--></COLLADA>").getBytes(UTF_8);
-      assertRefusal(check(entries("model.dae", dae), "model.dae"), Reason.REFERENCE_EXTERNE, "model.dae", ref);
+      assertRefusal(check(entries("model.dae", dae), "model.dae"), Reason.EXTERNAL_REFERENCE, "model.dae", ref);
     }
     for (String ref : CONFINED) {
       assertNull(check(entries("m.obj", ("mtllib " + ref + "\n").getBytes(UTF_8)), "m.obj"), ref);
@@ -196,9 +196,9 @@ class ContentCheckTest {
     for (String ref : ESCAPING) {
       byte[] mtl = ("newmtl m\nmap_Kd -bm 1 " + ref + "\n").getBytes(UTF_8);
       assertRefusal(check(entries("m.obj", "mtllib a.mtl".getBytes(UTF_8), "a.mtl", mtl), "m.obj"),
-          Reason.REFERENCE_EXTERNE, "a.mtl", ref);
+          Reason.EXTERNAL_REFERENCE, "a.mtl", ref);
       assertRefusal(check(entries("m.obj", new byte[0], "wood.jpg", mtl), "m.obj"),
-          Reason.REFERENCE_EXTERNE, "wood.jpg", ref);
+          Reason.EXTERNAL_REFERENCE, "wood.jpg", ref);
     }
     for (String ref : CONFINED) {
       byte[] mtl = ("newmtl m\nmap_Kd -bm 1 " + ref + "\n").getBytes(UTF_8);
@@ -212,7 +212,7 @@ class ContentCheckTest {
       for (String initFrom : new String[] {ref, "\n  " + ref + " "}) {
         byte[] dae = ("<?xml version='1.0'?>\n<COLLADA><library_images><image id='i'><init_from>" + initFrom
             + "</init_from></image></library_images><unclosed></COLLADA>").getBytes(UTF_8);
-        assertRefusal(check(entries("model.obj", dae), "model.obj"), Reason.REFERENCE_EXTERNE, "model.obj", ref);
+        assertRefusal(check(entries("model.obj", dae), "model.obj"), Reason.EXTERNAL_REFERENCE, "model.obj", ref);
       }
     }
     for (String ref : CONFINED) {
@@ -225,7 +225,7 @@ class ContentCheckTest {
   @Test
   void refuses3dsTextureMapsOutsideZip() throws IOException {
     for (String ref : ESCAPING) {
-      assertRefusal(check(entries("model.3ds", max3ds(ref)), "model.3ds"), Reason.REFERENCE_EXTERNE, "model.3ds", ref);
+      assertRefusal(check(entries("model.3ds", max3ds(ref)), "model.3ds"), Reason.EXTERNAL_REFERENCE, "model.3ds", ref);
     }
     for (String ref : CONFINED) {
       assertNull(check(entries("model.3ds", max3ds(ref)), "model.3ds"), ref);
