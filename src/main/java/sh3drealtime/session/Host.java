@@ -29,8 +29,15 @@ import sh3drealtime.sync.SyncedHome;
  * Apart from the accept thread, everything runs on the executor standing in for the EDT.
  */
 public final class Host {
+  /** Called on the executor standing in for the EDT. */
+  public interface Listener {
+    /** Operations of a guest changed the home. */
+    void remoteApplied();
+  }
+
   private final SyncedHome synced;
   private final Executor edt;
+  private final Listener listener;
   private final ServerSocket server;
   private final Ticker ticker;
   private final List<Participant> guests = new ArrayList<>();
@@ -38,9 +45,10 @@ public final class Host {
   private int lastParticipantId = HOST_ID;
   private boolean closed;
 
-  private Host(Home home, UserPreferences preferences, Executor edt, ServerSocket server) {
+  private Host(Home home, UserPreferences preferences, Executor edt, ServerSocket server, Listener listener) {
     this.synced = new SyncedHome(home, preferences);
     this.edt = edt;
+    this.listener = listener;
     this.server = server;
     synced.trackHome();
     ticker = new Ticker(edt, Protocol.FLUSH_MS, this::flush);
@@ -50,9 +58,9 @@ public final class Host {
   }
 
   /** Opens {@code home} to the network on {@code port} (0 for any free port). Call on the EDT. */
-  public static Host open(Home home, UserPreferences preferences, Executor edt, InetAddress bindAddress, int port)
-      throws IOException {
-    return new Host(home, preferences, edt, new ServerSocket(port, 50, bindAddress));
+  public static Host open(Home home, UserPreferences preferences, Executor edt, InetAddress bindAddress, int port,
+      Listener listener) throws IOException {
+    return new Host(home, preferences, edt, new ServerSocket(port, 50, bindAddress), listener);
   }
 
   public int port() {
@@ -134,6 +142,9 @@ public final class Host {
           }));
         }
         broadcast(guest.id, opId, applied);
+        if (!applied.isEmpty()) {
+          listener.remoteApplied();
+        }
       } else {
         throw new IOException("Unexpected message " + tag);
       }

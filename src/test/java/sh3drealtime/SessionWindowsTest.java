@@ -12,16 +12,20 @@ import com.eteks.sweethome3d.model.Home;
 import com.eteks.sweethome3d.model.HomeApplication;
 import com.eteks.sweethome3d.model.HomePieceOfFurniture;
 import com.eteks.sweethome3d.model.HomeRecorder;
+import com.eteks.sweethome3d.model.RecorderException;
 import com.eteks.sweethome3d.model.UserPreferences;
 import com.eteks.sweethome3d.plugin.HomePluginController;
 import com.eteks.sweethome3d.plugin.Plugin;
 import com.eteks.sweethome3d.plugin.PluginManager;
 import com.eteks.sweethome3d.swing.FileContentManager;
 import com.eteks.sweethome3d.swing.SwingViewFactory;
+import com.eteks.sweethome3d.viewcontroller.HomeView.ActionType;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.GraphicsEnvironment;
 import java.awt.Window;
+import java.awt.event.ActionEvent;
+import java.beans.PropertyChangeListener;
 import java.io.File;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -30,13 +34,16 @@ import java.net.Socket;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.AbstractButton;
 import javax.swing.Action;
+import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JFrame;
 import javax.swing.JMenu;
@@ -53,11 +60,36 @@ import org.junit.jupiter.api.Test;
 class SessionWindowsTest {
   private static final List<String> SESSION_ITEMS = Arrays.asList("Open to network…", "Join…", "Leave session");
 
-  private final UserPreferences preferences = new DefaultUserPreferences();
+  private final UserPreferences preferences = new DefaultUserPreferences() {
+    @Override
+    public void write() {}
+  };
+  /** Released by a test to let a save finish. */
+  private volatile CountDownLatch writeRelease = new CountDownLatch(0);
+  private final HomeRecorder recorder = new HomeRecorder() {
+    @Override
+    public void writeHome(Home home, String name) throws RecorderException {
+      try {
+        writeRelease.await();
+      } catch (InterruptedException e) {
+        throw new RecorderException(e.toString());
+      }
+    }
+
+    @Override
+    public Home readHome(String name) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public boolean exists(String name) {
+      return false;
+    }
+  };
   private final HomeApplication application = new HomeApplication() {
     @Override
     public HomeRecorder getHomeRecorder() {
-      return null;
+      return recorder;
     }
 
     @Override
@@ -148,6 +180,68 @@ class SessionWindowsTest {
     assertTrue(onEdt(() -> sessionItem(hostHome, 1).isEnabled()), "Join in a host window");
   }
 
+  /** Scenarios S1 and S3 of docs/research/modified-apres-annulation.md, at the host. */
+  @Test
+  void undoLeavesTheHostModifiedWhileAReceivedOperationIsUnsaved() throws Exception {
+    Home[] homes = hostAndGuest();
+    Home hostHome = homes[0];
+    Home guestHome = homes[1];
+    onEdt(() -> {
+      hostHome.setModified(false);
+      piece(guestHome).setX(200);
+      return null;
+    });
+    await(() -> piece(hostHome).getX() == 200);
+    assertTrue(onEdt(hostHome::isModified), "after a received operation");
+
+    assertStaysModifiedThroughUndoAndRedo(hostHome);
+
+    onEdt(() -> {
+      hostHome.setModified(false);
+      addPiece(hostHome);
+      run(hostHome, ActionType.UNDO);
+      return null;
+    });
+    assertFalse(onEdt(hostHome::isModified), "saved, then a local change undone");
+  }
+
+  @Test
+  void undoLeavesTheGuestModifiedWhileAReceivedOperationIsUnsaved() throws Exception {
+    Home[] homes = hostAndGuest();
+    Home hostHome = homes[0];
+    Home guestHome = homes[1];
+    onEdt(() -> {
+      guestHome.setModified(false);
+      piece(hostHome).setX(300);
+      return null;
+    });
+    await(() -> piece(guestHome).getX() == 300);
+    assertTrue(onEdt(guestHome::isModified), "after a received operation");
+
+    assertStaysModifiedThroughUndoAndRedo(guestHome);
+  }
+
+  @Test
+  void anOperationReceivedDuringASaveLeavesTheHomeModified() throws Exception {
+    Home[] homes = hostAndGuest();
+    Home hostHome = homes[0];
+    Home guestHome = homes[1];
+    onEdt(() -> {
+      hostHome.setName(new File(System.getProperty("java.io.tmpdir"), "sh3drealtime-saved.sh3d").getPath());
+      return null;
+    });
+
+    assertFalse(save(hostHome, () -> null), "saved with nothing received meanwhile");
+    assertTrue(save(hostHome, () -> {
+      onEdt(() -> {
+        piece(guestHome).setX(400);
+        return null;
+      });
+      await(() -> piece(hostHome).getX() == 400);
+      return null;
+    }), "saved while an operation was received");
+  }
+
   @Test
   void anArrivalCutBeforeTheStateClosesTheNewWindowWithAMessage() throws Exception {
     Home home = open(new Home());
@@ -164,6 +258,81 @@ class SessionWindowsTest {
     AtomicReference<String> message = new AtomicReference<>();
     await(() -> application.getHomes().size() == 1 && message.compareAndSet(null, message()) && message.get() != null);
     assertTrue(message.get().contains("lost"), message.get());
+  }
+
+  /** A host window with one piece, open to the network, and a guest window that received it. */
+  private Home[] hostAndGuest() throws Exception {
+    Home hostHome = new Home();
+    hostHome.addPieceOfFurniture(newPiece());
+    open(hostHome);
+    int port = onEdt(() -> plugin(hostHome).openToNetwork(0));
+    onEdt(() -> {
+      plugin(hostHome).join(InetSocketAddress.createUnresolved("127.0.0.1", port), "Bob");
+      return null;
+    });
+    await(() -> application.getHomes().size() == 2 && piece(application.getHomes().get(1)) != null);
+    return new Home[] {hostHome, onEdt(() -> application.getHomes().get(1))};
+  }
+
+  private void assertStaysModifiedThroughUndoAndRedo(Home home) throws Exception {
+    onEdt(() -> {
+      addPiece(home);
+      run(home, ActionType.UNDO);
+      return null;
+    });
+    assertTrue(onEdt(home::isModified), "after a local change undone");
+    onEdt(() -> {
+      run(home, ActionType.REDO);
+      run(home, ActionType.UNDO);
+      return null;
+    });
+    assertTrue(onEdt(home::isModified), "after redo and undo");
+  }
+
+  /**
+   * Changes {@code home} locally, saves it through its window's action, runs {@code whileWriting} during the write,
+   * then returns modified.
+   */
+  private boolean save(Home home, Callable<Void> whileWriting) throws Exception {
+    CountDownLatch release = new CountDownLatch(1);
+    writeRelease = release;
+    List<Boolean> changes = new ArrayList<>();
+    PropertyChangeListener listener = event -> changes.add((Boolean) event.getNewValue());
+    onEdt(() -> {
+      addPiece(home);
+      home.addPropertyChangeListener(Home.Property.MODIFIED, listener);
+      run(home, ActionType.SAVE);
+      return null;
+    });
+    try {
+      whileWriting.call();
+      release.countDown();
+      await(() -> changes.contains(false));
+      // Lets a mark posted when modified went false run.
+      onEdt(() -> null);
+      onEdt(() -> null);
+      return onEdt(home::isModified);
+    } finally {
+      onEdt(() -> {
+        home.removePropertyChangeListener(Home.Property.MODIFIED, listener);
+        return null;
+      });
+    }
+  }
+
+  /** A local change, undoable like any user action. */
+  private void addPiece(Home home) {
+    frames.get(home).getHomeController().getFurnitureController().addFurniture(Collections.singletonList(newPiece()));
+  }
+
+  /** Runs an action of the window as its menu item would. */
+  private void run(Home home, ActionType type) {
+    JComponent pane = (JComponent) frames.get(home).getHomeController().getView();
+    pane.getActionMap().get(type).actionPerformed(new ActionEvent(pane, ActionEvent.ACTION_PERFORMED, null));
+  }
+
+  private HomePieceOfFurniture newPiece() {
+    return new HomePieceOfFurniture(preferences.getFurnitureCatalog().getCategories().get(0).getFurniture().get(0));
   }
 
   private Home open(Home home) throws Exception {
