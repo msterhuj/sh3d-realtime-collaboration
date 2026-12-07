@@ -197,6 +197,21 @@ class SessionWindowsTest {
 
   /** Scenarios S1 and S3 of docs/research/modified-apres-annulation.md, at the host. */
   @Test
+  void bothSessionLogsWarnThatReceivedModelsGoThroughAdditionalLoaders() throws Exception {
+    String property = "com.eteks.sweethome3d.j3d.additionalLoaderClasses";
+    System.setProperty(property, "com.example.UnknownLoader");
+    try {
+      Home[] homes = hostAndGuest();
+
+      for (Home home : homes) {
+        assertTrue(onEdt(() -> bar(home).window.log.text()).contains("com.example.UnknownLoader"));
+      }
+    } finally {
+      System.clearProperty(property);
+    }
+  }
+
+  @Test
   void aGuestWindowHasTheHostsWallHeightAndThePreferencesKeepTheirs() throws Exception {
     float preferred = onEdt(preferences::getNewWallHeight);
     Home hostHome = open(new Home(preferred + 71));

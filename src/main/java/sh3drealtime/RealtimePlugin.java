@@ -210,6 +210,7 @@ public class RealtimePlugin extends Plugin {
     startSession(new File(SessionLog.folder(), home + " " + LocalCopy.TIME.format(LocalDateTime.now()) + ".log"),
         host::exclude);
     log(SessionLog.Severity.INFO, dialogs.text("opened", String.valueOf(host.port())));
+    warnOfAdditionalLoaders();
     updateSession();
     updateActions();
     return host.port();
@@ -593,6 +594,7 @@ public class RealtimePlugin extends Plugin {
     SessionLog log = bar.window.log;
     SessionBar bar = this.bar;
     log.add(SessionLog.Severity.INFO, dialogs.text("connected", guest.participants().get(Host.ID), arrival.text()));
+    warnOfAdditionalLoaders();
     LocalCopy localCopy = this.localCopy;
     // Also after the session: its last write is logged.
     localCopy.onWritten(() -> {
@@ -627,6 +629,14 @@ public class RealtimePlugin extends Plugin {
       content.revalidate();
       content.repaint();
       bar = null;
+    }
+  }
+
+  /** Received models also go through these loaders, which the content check knows nothing of. */
+  private void warnOfAdditionalLoaders() {
+    String loaders = System.getProperty("com.eteks.sweethome3d.j3d.additionalLoaderClasses");
+    if (loaders != null) {
+      log(SessionLog.Severity.WARNING, dialogs.text("additionalLoaders", loaders));
     }
   }
 

@@ -316,6 +316,6 @@ Défense complète contre le réseau non authentifié. Protection des participan
   - rebranchement des actions sous Windows et Linux réels (seul Metal sous macOS l'a reproduit) ;
   - 3DS non mesuré ;
   - maisons réelles de plusieurs milliers d'objets, déplacements de murs et de pièces dans SH3D réel.
-- **Point ouvert** : si la propriété système `additionalLoaderClasses` est posée, les modèles reçus passent par des chargeurs inconnus de la garde. Par défaut, journaliser un avertissement à l'ouverture et à l'arrivée ; trancher à l'implémentation entre refuser et signaler ([ticket 12](issues/12-url-absolues-modeles-recus.md)).
+- Si la propriété système `additionalLoaderClasses` est posée, les modèles reçus passent par des chargeurs inconnus de la garde : un avertissement nommant ces chargeurs est journalisé à l'ouverture et à l'arrivée, sans refus ([ticket 12](issues/12-url-absolues-modeles-recus.md)).
 - **Option non retenue en v1** : construire le `Home` de l'arrivée avant de le montrer (environ 4 s d'EDT à 6 650 objets contre 0,6 s pour la galerie). À reprendre seulement si des maisons de plusieurs milliers d'objets comptent ; cela modifierait l'ordre « fenêtre, puis dialogue de progression ».
 - La logique de l'hôte sans Swing sert aussi le futur serveur v2 sans écran.
