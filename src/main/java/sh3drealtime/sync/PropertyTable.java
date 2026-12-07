@@ -59,7 +59,7 @@ import java.util.function.Predicate;
 import sh3drealtime.content.SharedContent;
 
 /**
- * The synchronized model as data (.scratch/realtime-sync/property-table.md). It alone drives the codec,
+ * The synchronized model as data. It alone drives the codec,
  * creation, comparison, application and fingerprint.
  */
 final class PropertyTable {
