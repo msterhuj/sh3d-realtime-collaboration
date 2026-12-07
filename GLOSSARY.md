@@ -82,3 +82,7 @@ _Avoid_ : barre d'état, status bar
 **Journal de session** :
 La suite horodatée des événements d'une session (arrivées, départs, coupures, refus, écritures de la copie locale), montrée au participant et conservée après la session.
 _Avoid_ : log, console, historique
+
+**Signalement** :
+Un événement de session montré au participant pendant qu'il édite, dans la barre de session ou dans un dialogue, en plus du journal de session.
+_Avoid_ : notification, alerte, toast
