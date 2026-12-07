@@ -245,6 +245,7 @@ public final class SyncedHome {
   private void applyRun(List<List<Op>> batches, List<List<Op>> applied, List<List<Op>> refusals) {
     startApplying();
     try {
+      List<Creation> created = new ArrayList<>();
       for (int b = 0; b < batches.size(); b++) {
         for (Op op : batches.get(b)) {
           if (op instanceof Creation) {
@@ -255,10 +256,19 @@ public final class SyncedHome {
               try {
                 create((Creation) op);
                 applied.get(b).add(op);
+                created.add((Creation) op);
               } catch (UnknownReference e) {
                 refusals.get(b).add(new Deletion(op.id));
               }
             }
+          }
+        }
+      }
+      // A joint to a wall created later in the run resolved to null: written again now that the run's walls exist.
+      for (Creation creation : created) {
+        for (int g = 0; g < creation.groups.length; g++) {
+          if (creation.kind.groups.get(g).namesWall()) {
+            write(entries.get(creation.id), new Update(creation.kind, creation.id, g, creation.groups[g]), 0);
           }
         }
       }
@@ -506,7 +516,7 @@ public final class SyncedHome {
     if (entry.pending[update.group] <= opId) {
       Group group = entry.kind.groups.get(update.group);
       try {
-        group.write(entry.object, group.resolve(home, update.values));
+        group.write(entry.object, group.resolve(home, preferences, update.values));
       } catch (UnknownReference e) {
         return false;
       }
@@ -522,7 +532,7 @@ public final class SyncedHome {
   private Entry create(Creation creation) throws UnknownReference {
     Object[][] values = new Object[creation.groups.length][];
     for (int g = 0; g < values.length; g++) {
-      values[g] = creation.kind.groups.get(g).resolve(home, creation.groups[g]);
+      values[g] = creation.kind.groups.get(g).resolve(home, preferences, creation.groups[g]);
     }
     HomeObject object = creation.kind.create(creation.id, creation.creation, preferences);
     int size = creation.kind.objects(home).size();
