@@ -22,8 +22,10 @@ import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JOptionPane;
 import javax.swing.SwingUtilities;
+import sh3drealtime.session.Bye;
 import sh3drealtime.session.Guest;
 import sh3drealtime.session.Host;
+import sh3drealtime.session.Version;
 
 /**
  * One instance per window. A window holds at most one session: it hosts its home, or it joined a shared home at its
@@ -115,16 +117,20 @@ public class RealtimePlugin extends Plugin {
     }
   }
 
-  /** Opens this window's home to the network and returns the port opened, {@code port} unless 0. */
-  int openToNetwork(int port) throws IOException {
-    host = Host.open(getHome(), getUserPreferences(), EDT, null, port, modifiedFlag::remoteApplied);
+  /**
+   * Opens this window's home to the network with {@code password}, empty for none, and returns the port opened,
+   * {@code port} unless 0.
+   */
+  int openToNetwork(int port, String password) throws IOException {
+    host = Host.open(getHome(), getUserPreferences(), EDT, null, port, version(), password,
+        modifiedFlag::remoteApplied);
     updateActions();
     return host.port();
   }
 
-  /** Joins the shared home at {@code address} in a new window. */
-  void join(InetSocketAddress address, String name) {
-    pendingArrival = new Arrival(address, name, this);
+  /** Joins the shared home at {@code address} in a new window, with {@code password}, empty for none. */
+  void join(InetSocketAddress address, String name, String password) {
+    pendingArrival = new Arrival(address, name, password, this);
     boolean handedOver;
     try {
       getHomeController().newHome();
@@ -142,7 +148,7 @@ public class RealtimePlugin extends Plugin {
     String error = null;
     while (dialogs.askOpen(window(), settings, error)) {
       try {
-        openToNetwork(settings.port);
+        openToNetwork(settings.port, settings.password);
       } catch (IOException e) {
         error = dialogs.text("portUnavailable", String.valueOf(settings.port), e.getLocalizedMessage());
         continue;
@@ -165,8 +171,21 @@ public class RealtimePlugin extends Plugin {
     if (typed != null) {
       settings.remember(typed);
       settings.save();
-      join(Dialogs.parseAddress(typed), settings.name);
+      join(Dialogs.parseAddress(typed), settings.name, settings.password);
     }
+  }
+
+  /** Reopens the join dialog of the window that asked to join, prefilled, with {@code message}. */
+  private static void retryJoin(Arrival arrival, String message) {
+    if (arrival.origin.destroyed) {
+      arrival.origin.dialogs.showMessage(null, message);
+    } else {
+      arrival.origin.askJoin(arrival.text(), message);
+    }
+  }
+
+  private Version version() {
+    return new Version(getVersion(), Home.CURRENT_VERSION);
   }
 
   /** In the new window: connects, then waits for the full state behind a progress dialog that can cancel. */
@@ -194,16 +213,29 @@ public class RealtimePlugin extends Plugin {
       }
 
       @Override
-      public void closed() {
+      public void closed(Bye reason) {
         guest = null;
         if (joined) {
           joined = false;
           endLocalCopy();
           updateActions();
-          dialogs.showMessage(window(), dialogs.text("sessionLost"));
+          dialogs.showMessage(window(), dialogs.text(reason == Bye.LEFT ? "hostLeft" : "sessionLost"));
         } else if (progress != null) {
           abandon();
-          dialogs.showMessage(arrival.originWindow(), dialogs.text("arrivalLost", arrival.text()));
+          if (reason == Bye.WRONG_PASSWORD) {
+            retryJoin(arrival, dialogs.text("wrongPassword", arrival.text()));
+          } else {
+            dialogs.showMessage(arrival.originWindow(), dialogs.text("arrivalLost", arrival.text()));
+          }
+        }
+      }
+
+      @Override
+      public void refused(Version hostVersion) {
+        guest = null;
+        if (progress != null) {
+          abandon();
+          dialogs.showVersionMismatch(arrival.originWindow(), version(), hostVersion);
         }
       }
 
@@ -215,7 +247,8 @@ public class RealtimePlugin extends Plugin {
     Thread connect = new Thread(() -> {
       try {
         Guest connected = Guest.join(getHome(), getUserPreferences(), EDT,
-            InetAddress.getByName(arrival.address.getHostString()), arrival.address.getPort(), arrival.name, listener);
+            InetAddress.getByName(arrival.address.getHostString()), arrival.address.getPort(), version(), arrival.name,
+            arrival.password, listener);
         EDT.execute(() -> {
           if (progress == null && !joined) {
             connected.close();
@@ -227,12 +260,7 @@ public class RealtimePlugin extends Plugin {
         EDT.execute(() -> {
           if (progress != null) {
             abandon();
-            String message = dialogs.text("unreachable", arrival.text(), e.getLocalizedMessage());
-            if (arrival.origin.destroyed) {
-              dialogs.showMessage(null, message);
-            } else {
-              arrival.origin.askJoin(arrival.text(), message);
-            }
+            retryJoin(arrival, dialogs.text("unreachable", arrival.text(), e.getLocalizedMessage()));
           }
         });
       }
@@ -328,11 +356,13 @@ public class RealtimePlugin extends Plugin {
   private static final class Arrival {
     final InetSocketAddress address;
     final String name;
+    final String password;
     final RealtimePlugin origin;
 
-    Arrival(InetSocketAddress address, String name, RealtimePlugin origin) {
+    Arrival(InetSocketAddress address, String name, String password, RealtimePlugin origin) {
       this.address = address;
       this.name = name;
+      this.password = password;
       this.origin = origin;
     }
 

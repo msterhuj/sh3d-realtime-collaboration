@@ -1,7 +1,9 @@
 package sh3drealtime.session;
 
 import static sh3drealtime.session.Protocol.ANNOUNCE;
+import static sh3drealtime.session.Protocol.AUTH;
 import static sh3drealtime.session.Protocol.BATCH;
+import static sh3drealtime.session.Protocol.CHALLENGE;
 import static sh3drealtime.session.Protocol.CHUNK;
 import static sh3drealtime.session.Protocol.HELLO;
 import static sh3drealtime.session.Protocol.HOST_ID;
@@ -9,6 +11,7 @@ import static sh3drealtime.session.Protocol.OPS;
 import static sh3drealtime.session.Protocol.REFUSAL;
 import static sh3drealtime.session.Protocol.REQUEST;
 import static sh3drealtime.session.Protocol.STATE;
+import static sh3drealtime.session.Protocol.VERSION_REFUSED;
 import static sh3drealtime.session.Protocol.WELCOME;
 
 import com.eteks.sweethome3d.model.Home;
@@ -19,11 +22,16 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
 import sh3drealtime.sync.Codec;
 import sh3drealtime.sync.Op;
 import sh3drealtime.sync.SyncedHome;
@@ -33,9 +41,17 @@ import sh3drealtime.sync.SyncedHome;
  * {@code seq} and broadcasts it to all guests, sender included, which acknowledges it (ADR 0002). What it cannot
  * apply goes back to the sender alone, before that acknowledgement, as a refusal carrying the authoritative state.
  * Operations using a content wait until the content is received, and so do the later ones of the same guest.
- * Apart from the accept thread and content chunks, everything runs on the executor standing in for the EDT.
+ * The handshake runs on each connection's reader thread and touches nothing of the home; after it, apart from content
+ * chunks, everything runs on the executor standing in for the EDT.
  */
 public final class Host {
+  /** Bound of the frames accepted before authentication: HELLO and AUTH. */
+  static final int HANDSHAKE_FRAME = 4 << 10;
+  /** Handshakes in progress beyond which new connections are closed at once. */
+  private static final int MAX_HANDSHAKES = 8;
+  private static final long WRONG_PASSWORD_DELAY_MS = 1_000;
+  private static final SecureRandom RANDOM = new SecureRandom();
+
   /** Called on the executor standing in for the EDT. */
   public interface Listener {
     /** Operations of a guest changed the home. */
@@ -48,14 +64,23 @@ public final class Host {
   private final Executor edt;
   private final Listener listener;
   private final ServerSocket server;
+  private final Version version;
+  private final String password;
   private final Ticker ticker;
+  /** Welcomed guests, which batches go to. */
   private final List<Participant> guests = new ArrayList<>();
+  /** Every open connection, welcomed or not. */
+  private final Set<Participant> connected = ConcurrentHashMap.newKeySet();
+  private final Set<Participant> handshaking = ConcurrentHashMap.newKeySet();
   private final Inbox<Received> inbox;
   private long seq;
   private int lastParticipantId = HOST_ID;
-  private boolean closed;
+  private volatile boolean closed;
 
-  private Host(Home home, UserPreferences preferences, Executor edt, ServerSocket server, Listener listener) {
+  private Host(Home home, UserPreferences preferences, Executor edt, ServerSocket server, Version version,
+      String password, Listener listener) {
+    this.version = version;
+    this.password = password;
     this.home = home;
     this.synced = new SyncedHome(home, preferences);
     this.contents = new Contents(preferences, edt, this::contentReceived);
@@ -70,17 +95,20 @@ public final class Host {
     acceptor.start();
   }
 
-  /** Opens {@code home} to the network on {@code port} (0 for any free port). Call on the EDT. */
+  /**
+   * Opens {@code home} to the network on {@code port} (0 for any free port), for guests of the same {@code version}
+   * who know {@code password}, empty for none. Call on the EDT.
+   */
   public static Host open(Home home, UserPreferences preferences, Executor edt, InetAddress bindAddress, int port,
-      Listener listener) throws IOException {
-    return new Host(home, preferences, edt, new ServerSocket(port, 50, bindAddress), listener);
+      Version version, String password, Listener listener) throws IOException {
+    return new Host(home, preferences, edt, new ServerSocket(port, 50, bindAddress), version, password, listener);
   }
 
   public int port() {
     return server.getLocalPort();
   }
 
-  /** Call on the EDT. */
+  /** Says BYE to every guest. Call on the EDT. */
   public void close() {
     closed = true;
     ticker.stop();
@@ -89,14 +117,19 @@ public final class Host {
     } catch (IOException ignored) {
       // Already closed.
     }
-    for (Participant guest : new ArrayList<>(guests)) {
-      guest.connection.close();
+    for (Participant guest : connected) {
+      guest.connection.bye(Bye.LEFT);
     }
     synced.close();
   }
 
   long seq() {
     return seq;
+  }
+
+  /** Guests still sent batches: not those being cut. */
+  int guestCount() {
+    return (int) guests.stream().filter(guest -> !guest.connection.isEnding()).count();
   }
 
   boolean isSettled() {
@@ -115,11 +148,20 @@ public final class Host {
     while (!server.isClosed()) {
       try {
         Socket socket = server.accept();
-        Participant guest = new Participant(contents.new Peer(new Connection(socket, "sh3drealtime-guest")));
+        if (closed || handshaking.size() >= MAX_HANDSHAKES) {
+          socket.close();
+          continue;
+        }
+        Participant guest =
+            new Participant(contents.new Peer(new Connection(socket, "sh3drealtime-guest", HANDSHAKE_FRAME)));
+        connected.add(guest);
+        handshaking.add(guest);
         guest.connection.start(new Connection.Handler() {
           @Override
           public void onFrame(byte[] frame) {
-            if (frame.length > 0 && frame[0] == CHUNK) {
+            if (!guest.authenticated) {
+              handshake(guest, frame);
+            } else if (frame[0] == CHUNK) {
               receiveChunk(guest, frame);
             } else {
               inbox.add(new Received(guest, frame));
@@ -127,13 +169,59 @@ public final class Host {
           }
 
           @Override
-          public void onClosed() {
+          public void onClosed(Bye reason) {
+            connected.remove(guest);
+            handshaking.remove(guest);
             edt.execute(() -> guests.remove(guest));
           }
         });
+        Connection.TIMER.schedule(() -> {
+          if (!guest.authenticated) {
+            guest.connection.close();
+          }
+        }, Connection.SILENCE_MS, TimeUnit.MILLISECONDS);
       } catch (IOException e) {
         // Closed, or a socket that failed before its handshake.
       }
+    }
+  }
+
+  /** On the guest's reader thread: HELLO, then AUTH, then the guest is welcomed on the EDT. */
+  private void handshake(Participant guest, byte[] frame) {
+    try {
+      DataInputStream in = Protocol.read(frame);
+      int tag = in.readUnsignedByte();
+      if (guest.nonce == null && tag == HELLO && Protocol.ID.equals(in.readUTF())) {
+        Version theirs = new Version(in.readUTF(), in.readLong());
+        if (!theirs.equals(version)) {
+          guest.connection.end(Protocol.frame(VERSION_REFUSED, out -> {
+            out.writeUTF(version.plugin);
+            out.writeLong(version.fileFormat);
+          }), Bye.LOST);
+          return;
+        }
+        guest.name = in.readUTF();
+        in.readInt();
+        guest.nonce = new byte[32];
+        RANDOM.nextBytes(guest.nonce);
+        guest.connection.send(Protocol.frame(CHALLENGE, out -> out.write(guest.nonce)));
+      } else if (guest.nonce != null && tag == AUTH) {
+        byte[] proof = new byte[frame.length - 1];
+        in.readFully(proof);
+        if (!MessageDigest.isEqual(proof, Protocol.proof(password, guest.nonce))) {
+          Thread.sleep(WRONG_PASSWORD_DELAY_MS);
+          guest.connection.bye(Bye.WRONG_PASSWORD);
+          return;
+        }
+        guest.authenticated = true;
+        handshaking.remove(guest);
+        guest.connection.limit(Connection.MAX_FRAME);
+        edt.execute(() -> welcome(guest));
+      } else {
+        throw new IOException("Unexpected message " + tag + " before AUTH");
+      }
+    } catch (IOException | RuntimeException | InterruptedException e) {
+      guest.connection.close();
     }
   }
 
@@ -148,14 +236,7 @@ public final class Host {
       try {
         DataInputStream in = Protocol.read(received.frame);
         int tag = in.readUnsignedByte();
-        if (guest.id == HOST_ID) {
-          if (tag != HELLO || !Protocol.ID.equals(in.readUTF())) {
-            throw new IOException("Expected HELLO");
-          }
-          guest.name = in.readUTF();
-          apply(run);
-          welcome(guest);
-        } else if (tag == OPS) {
+        if (tag == OPS) {
           received.opId = in.readLong();
           received.ops = Codec.readOps(in);
           if (guest.waiting.isEmpty() && contents.resolve(guest.peer, received.ops)) {
@@ -245,8 +326,18 @@ public final class Host {
     }
   }
 
-  /** Sends the full state between two batches, so that the batches of seq > S follow it on the same link. */
+  /**
+   * Sends the full state between two batches, so that the batches of seq > S follow it on the same link. Runs in an
+   * EDT task of its own, hence between two drains of the inbox.
+   */
   private void welcome(Participant guest) {
+    if (!connected.contains(guest)) {
+      return;
+    }
+    if (closed) {
+      guest.connection.bye(Bye.LEFT);
+      return;
+    }
     flush();
     guest.id = ++lastParticipantId;
     guest.connection.send(Protocol.frame(WELCOME, out -> out.writeInt(guest.id)));
@@ -300,6 +391,9 @@ public final class Host {
     final Connection connection;
     /** Operations received after one that waits for a content, in arrival order. */
     final Deque<Received> waiting = new ArrayDeque<>();
+    /** Set on the reader thread before any frame goes to the inbox. */
+    volatile boolean authenticated;
+    byte[] nonce;
     int id = HOST_ID;
     String name;
 

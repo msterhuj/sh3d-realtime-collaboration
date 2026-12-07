@@ -50,6 +50,12 @@ Sweet Home 3D installé par l'installeur Windows 32 bits (Java 8 embarqué), hô
 - [ ] Même chose entre les deux instances de `runTwoInstances`.
 - [ ] Rejoindre une adresse sans hôte (port fermé) : la nouvelle fenêtre se ferme, le dialogue « Rejoindre » se rouvre prérempli avec l'adresse et quoi vérifier. Vers une adresse qui ne répond pas (par exemple `10.255.255.1`), l'abandon arrive au bout de 10 s.
 - [ ] « Annuler » pendant la progression ferme la nouvelle fenêtre avec un message ; la fenêtre d'origine est intacte.
+- [ ] Ouvrir au réseau et Rejoindre ont un champ « Mot de passe (facultatif) » masqué, vide à chaque ouverture du dialogue, y compris après redémarrage ; `sh3drealtime.properties` ne contient pas le mot de passe.
+- [ ] Hôte avec mot de passe : le bon mot de passe rejoint ; un mot de passe faux ou vide ferme la nouvelle fenêtre au bout d'environ 1 s et rouvre « Rejoindre » prérempli avec « Mot de passe incorrect ».
+- [ ] Hôte sans mot de passe : rejoindre sans mot de passe fonctionne ; avec un mot de passe, il est refusé comme faux.
+- [ ] Version différente (changer `version` dans `ApplicationPlugin.properties` d'une instance de `runTwoInstances`) : la nouvelle fenêtre se ferme ; le message donne les deux versions du plugin et du format de fichier et l'adresse des releases, texte sélectionnable et copiable.
+- [ ] L'hôte ferme au réseau pendant qu'un invité est connecté : l'invité reçoit « L'hôte a fermé la maison partagée ».
+- [ ] Couper le réseau de l'invité (Wi-Fi coupé) pendant la session : l'invité est averti de la perte de connexion au bout de 15 s environ, l'hôte ne le compte plus.
 - [ ] Fermer la fenêtre de l'hôte pendant qu'un invité est connecté : l'invité garde une fenêtre ordinaire et un message l'avertit.
 
 ### Copie locale de l'invité

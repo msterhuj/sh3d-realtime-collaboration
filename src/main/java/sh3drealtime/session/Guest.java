@@ -1,13 +1,16 @@
 package sh3drealtime.session;
 
 import static sh3drealtime.session.Protocol.ANNOUNCE;
+import static sh3drealtime.session.Protocol.AUTH;
 import static sh3drealtime.session.Protocol.BATCH;
+import static sh3drealtime.session.Protocol.CHALLENGE;
 import static sh3drealtime.session.Protocol.CHUNK;
 import static sh3drealtime.session.Protocol.HELLO;
 import static sh3drealtime.session.Protocol.OPS;
 import static sh3drealtime.session.Protocol.REFUSAL;
 import static sh3drealtime.session.Protocol.REQUEST;
 import static sh3drealtime.session.Protocol.STATE;
+import static sh3drealtime.session.Protocol.VERSION_REFUSED;
 import static sh3drealtime.session.Protocol.WELCOME;
 
 import com.eteks.sweethome3d.model.Home;
@@ -36,7 +39,7 @@ import sh3drealtime.sync.SyncedHome;
 public final class Guest {
   static final int CONNECT_TIMEOUT_MS = 10_000;
 
-  /** Called on the executor standing in for the EDT. */
+  /** Called on the executor standing in for the EDT. None is called after {@link Guest#close}. */
   public interface Listener {
     /**
      * The full state is applied: the session starts. {@code hostFileName}, received from the network, is the name of
@@ -44,8 +47,11 @@ public final class Guest {
      */
     void joined(String hostFileName);
 
-    /** The link is lost, before or after {@link #joined}. Not called after {@link Guest#close}. */
-    void closed();
+    /** The link ended, before or after {@link #joined}. */
+    void closed(Bye reason);
+
+    /** The host runs another {@link Version}: the link is closed. */
+    void refused(Version host);
 
     /** Operations of others, a refusal or the full state changed the home. */
     void remoteApplied();
@@ -59,15 +65,19 @@ public final class Guest {
   /** The full state, batches and refusals not handled yet, in seq order. */
   private final Deque<Received> waiting = new ArrayDeque<>();
   private final Ticker ticker;
+  private final String password;
   private int participantId;
   private long lastOpId;
   private long lastSeq = -1;
+  private boolean challenged;
   private boolean stateReceived;
   private String hostFileName;
   private boolean joined;
   private boolean closed;
 
-  private Guest(Home home, UserPreferences preferences, Executor edt, Connection connection, Listener listener) {
+  private Guest(Home home, UserPreferences preferences, Executor edt, Connection connection, String password,
+      Listener listener) {
+    this.password = password;
     this.synced = new SyncedHome(home, preferences);
     this.contents = new Contents(preferences, edt, this::contentReceived);
     this.host = contents.new Peer(connection);
@@ -86,11 +96,11 @@ public final class Guest {
       }
 
       @Override
-      public void onClosed() {
+      public void onClosed(Bye reason) {
         edt.execute(() -> {
           if (!closed) {
             close();
-            listener.closed();
+            listener.closed(reason);
           }
         });
       }
@@ -99,32 +109,36 @@ public final class Guest {
 
   /**
    * Connects to a host, giving up after {@value #CONNECT_TIMEOUT_MS} ms, and joins its shared home into
-   * {@code home}, a new empty home. Call from any thread: it blocks until connected.
+   * {@code home}, a new empty home, with {@code password}, empty for none. Call from any thread: it blocks until
+   * connected.
    */
   public static Guest join(Home home, UserPreferences preferences, Executor edt, InetAddress host, int port,
-      String displayName, Listener listener) throws IOException {
+      Version version, String displayName, String password, Listener listener) throws IOException {
     Socket socket = new Socket();
     Connection connection;
     try {
       socket.connect(new InetSocketAddress(host, port), CONNECT_TIMEOUT_MS);
-      connection = new Connection(socket, "sh3drealtime-host");
+      connection = new Connection(socket, "sh3drealtime-host", Connection.MAX_FRAME);
     } catch (IOException e) {
       socket.close();
       throw e;
     }
-    Guest guest = new Guest(home, preferences, edt, connection, listener);
+    Guest guest = new Guest(home, preferences, edt, connection, password, listener);
     guest.connection.send(Protocol.frame(HELLO, out -> {
       out.writeUTF(Protocol.ID);
+      out.writeUTF(version.plugin);
+      out.writeLong(version.fileFormat);
       out.writeUTF(displayName);
+      out.writeInt(0);
     }));
     return guest;
   }
 
-  /** Call on the EDT. */
+  /** Says BYE to the host. Call on the EDT. */
   public void close() {
     closed = true;
     ticker.stop();
-    connection.close();
+    connection.bye(Bye.LEFT);
     synced.close();
   }
 
@@ -149,7 +163,16 @@ public final class Guest {
         }
         DataInputStream in = Protocol.read(frame);
         int tag = in.readUnsignedByte();
-        if (tag == WELCOME && participantId == 0) {
+        if (tag == VERSION_REFUSED && !challenged) {
+          Version hostVersion = new Version(in.readUTF(), in.readLong());
+          close();
+          listener.refused(hostVersion);
+        } else if (tag == CHALLENGE && !challenged) {
+          challenged = true;
+          byte[] nonce = new byte[frame.length - 1];
+          in.readFully(nonce);
+          connection.send(Protocol.frame(AUTH, out -> out.write(Protocol.proof(password, nonce))));
+        } else if (tag == WELCOME && challenged && participantId == 0) {
           participantId = in.readInt();
         } else if (tag == STATE && participantId != 0 && !stateReceived) {
           stateReceived = true;

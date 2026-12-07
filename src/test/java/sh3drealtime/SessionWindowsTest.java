@@ -53,6 +53,7 @@ import javax.swing.JMenu;
 import javax.swing.JMenuBar;
 import javax.swing.JMenuItem;
 import javax.swing.JOptionPane;
+import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -174,9 +175,9 @@ class SessionWindowsTest {
     hostHome.addPieceOfFurniture(chair);
     open(hostHome);
 
-    int port = onEdt(() -> plugin(hostHome).openToNetwork(0));
+    int port = onEdt(() -> plugin(hostHome).openToNetwork(0, ""));
     onEdt(() -> {
-      plugin(hostHome).join(InetSocketAddress.createUnresolved("127.0.0.1", port), "Bob");
+      plugin(hostHome).join(InetSocketAddress.createUnresolved("127.0.0.1", port), "Bob", "");
       return null;
     });
     await(() -> application.getHomes().size() == 2 && piece(application.getHomes().get(1)) != null);
@@ -308,7 +309,7 @@ class SessionWindowsTest {
     Home home = open(new Home());
     try (ServerSocket silentHost = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
       onEdt(() -> {
-        plugin(home).join(InetSocketAddress.createUnresolved("127.0.0.1", silentHost.getLocalPort()), "Bob");
+        plugin(home).join(InetSocketAddress.createUnresolved("127.0.0.1", silentHost.getLocalPort()), "Bob", "");
         return null;
       });
       try (Socket ignored = silentHost.accept()) {
@@ -321,15 +322,30 @@ class SessionWindowsTest {
     assertTrue(message.get().contains("lost"), message.get());
   }
 
+  @Test
+  void aWrongPasswordClosesTheNewWindowAndReopensTheJoinDialogWithAMessage() throws Exception {
+    Home hostHome = open(new Home());
+    int port = onEdt(() -> plugin(hostHome).openToNetwork(0, "s3cret"));
+
+    onEdt(() -> {
+      plugin(hostHome).join(InetSocketAddress.createUnresolved("127.0.0.1", port), "Bob", "secret");
+      return null;
+    });
+
+    AtomicReference<String> message = new AtomicReference<>();
+    await(() -> application.getHomes().size() == 1 && message.compareAndSet(null, message()) && message.get() != null);
+    assertEquals("Wrong password for 127.0.0.1:" + port + ".", message.get());
+  }
+
   /** A host window of Villa.sh3d with one piece, open to the network, and a guest window that received it. */
   private Home[] hostAndGuest() throws Exception {
     Home hostHome = new Home();
     hostHome.addPieceOfFurniture(newPiece());
     hostHome.setName(new File(System.getProperty("java.io.tmpdir"), "Villa.sh3d").getPath());
     open(hostHome);
-    int port = onEdt(() -> plugin(hostHome).openToNetwork(0));
+    int port = onEdt(() -> plugin(hostHome).openToNetwork(0, ""));
     onEdt(() -> {
-      plugin(hostHome).join(InetSocketAddress.createUnresolved("127.0.0.1", port), "Bob");
+      plugin(hostHome).join(InetSocketAddress.createUnresolved("127.0.0.1", port), "Bob", "");
       return null;
     });
     await(() -> application.getHomes().size() == 2 && piece(application.getHomes().get(1)) != null);
@@ -480,7 +496,7 @@ class SessionWindowsTest {
     return home.getFurniture().isEmpty() ? null : home.getFurniture().get(0);
   }
 
-  /** The message of a showing message dialog, closed once read; null if none. */
+  /** The message of a showing dialog, or the text it shows above its fields, closed once read; null if none. */
   private String message() {
     for (Window window : Window.getWindows()) {
       if (window instanceof JDialog && window.isShowing()) {
@@ -488,6 +504,11 @@ class SessionWindowsTest {
         if (pane != null && pane.getMessage() instanceof String) {
           window.dispose();
           return (String) pane.getMessage();
+        }
+        JTextArea text = pane == null ? null : find(window, JTextArea.class);
+        if (text != null) {
+          window.dispose();
+          return text.getText();
         }
       }
     }

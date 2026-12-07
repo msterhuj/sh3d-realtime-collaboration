@@ -11,8 +11,12 @@ import com.eteks.sweethome3d.model.TexturesCatalog;
 import com.eteks.sweethome3d.model.UserPreferences;
 import com.eteks.sweethome3d.tools.URLContent;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -23,6 +27,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -32,22 +37,26 @@ import java.util.function.Function;
  */
 final class SessionHarness implements AutoCloseable {
   static final String CHAIR = "test#chair";
+  static final Version VERSION = new Version("test", Home.CURRENT_VERSION);
   private static final long CALM_TIMEOUT_MS = 10_000;
 
   private final Path catalogFolder;
+  private final String password;
   private final Participant host;
   private final Host hostSession;
   private final List<Participant> guests = new ArrayList<>();
+  private final List<Link> links = new ArrayList<>();
 
-  private SessionHarness(Consumer<Participant> hostSetup) throws Exception {
+  private SessionHarness(Consumer<Participant> hostSetup, String password) throws Exception {
+    this.password = password;
     catalogFolder = Files.createTempDirectory("sh3drealtime-catalog");
     Files.write(catalogFolder.resolve("chair.obj"), "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n".getBytes(StandardCharsets.US_ASCII));
     host = new Participant("host");
     host.edit(home -> hostSetup.accept(host));
     hostSession = host.call(home -> {
       try {
-        return Host.open(home, host.preferences, host.executor, InetAddress.getLoopbackAddress(), 0,
-            () -> host.remoteApplications++);
+        return Host.open(home, host.preferences, host.executor, InetAddress.getLoopbackAddress(), 0, VERSION,
+            password, () -> host.remoteApplications++);
       } catch (IOException e) {
         throw new UncheckedIOException(e);
       }
@@ -56,7 +65,7 @@ final class SessionHarness implements AutoCloseable {
 
   /** Opens the host's home, built by {@code hostSetup} on the host's executor, then joins {@code guestCount} guests. */
   static SessionHarness start(int guestCount, Consumer<Participant> hostSetup) throws Exception {
-    SessionHarness harness = new SessionHarness(hostSetup);
+    SessionHarness harness = new SessionHarness(hostSetup, "");
     for (int i = 0; i < guestCount; i++) {
       harness.join();
     }
@@ -64,12 +73,40 @@ final class SessionHarness implements AutoCloseable {
     return harness;
   }
 
+  /** Opens an empty home protected by {@code password}, without guests. */
+  static SessionHarness withPassword(String password) throws Exception {
+    return new SessionHarness(host -> {}, password);
+  }
+
   Participant join() throws Exception {
+    return join(VERSION, password, port());
+  }
+
+  /** Joins without waiting for the arrival, which may be refused. */
+  Participant join(Version version, String password) throws Exception {
+    return join(version, password, port());
+  }
+
+  /** Joins through a {@link Link}, which can stop carrying, and waits for the arrival. */
+  Participant joinThroughLink() throws Exception {
+    Link link = new Link(port());
+    links.add(link);
+    Participant guest = join(VERSION, password, link.port());
+    guest.link = link;
+    guest.awaitEvents(1);
+    return guest;
+  }
+
+  int port() throws Exception {
+    return host.call(home -> hostSession.port());
+  }
+
+  private Participant join(Version version, String password, int port) throws Exception {
     Participant guest = new Participant("guest" + (guests.size() + 1));
     guest.guestSession = guest.call(home -> {
       try {
-        return Guest.join(home, guest.preferences, guest.executor, InetAddress.getLoopbackAddress(),
-            hostSession.port(), guest.name, new Guest.Listener() {
+        return Guest.join(home, guest.preferences, guest.executor, InetAddress.getLoopbackAddress(), port, version,
+            guest.name, password, new Guest.Listener() {
               @Override
               public void joined(String hostFileName) {
                 guest.hostFileName = hostFileName;
@@ -77,8 +114,13 @@ final class SessionHarness implements AutoCloseable {
               }
 
               @Override
-              public void closed() {
-                guest.events.add("closed");
+              public void closed(Bye reason) {
+                guest.events.add("closed " + reason);
+              }
+
+              @Override
+              public void refused(Version host) {
+                guest.events.add("refused " + host);
               }
 
               @Override
@@ -107,6 +149,11 @@ final class SessionHarness implements AutoCloseable {
     all.add(host);
     all.addAll(guests);
     return all;
+  }
+
+  /** Number of guests the host sends its batches to. */
+  int hostGuestCount() throws Exception {
+    return host.call(home -> hostSession.guestCount());
   }
 
   /** Number of batches the host has ordered so far. */
@@ -163,6 +210,9 @@ final class SessionHarness implements AutoCloseable {
 
   @Override
   public void close() throws Exception {
+    for (Link link : links) {
+      link.close();
+    }
     for (Participant guest : guests) {
       guest.call(home -> {
         guest.guestSession.close();
@@ -182,12 +232,14 @@ final class SessionHarness implements AutoCloseable {
     final Home home = new Home();
     final UserPreferences preferences;
     final ExecutorService executor;
-    /** Arrival and loss notifications of a guest, in order; touched on its executor only. */
+    /** Arrival and end notifications of a guest, in order; touched on its executor only. */
     final List<String> events = new ArrayList<>();
     /** Remote changes applied to this participant's home; touched on its executor only. */
     int remoteApplications;
     /** As received by a guest at its arrival; touched on its executor only. */
     String hostFileName;
+    /** The link a guest joined through, if any. */
+    Link link;
     private Guest guestSession;
 
     private Participant(String name) {
@@ -198,6 +250,19 @@ final class SessionHarness implements AutoCloseable {
         return thread;
       });
       this.preferences = new TestPreferences(catalogFolder);
+    }
+
+    /** Waits until this guest has had {@code count} notifications, and returns them all. */
+    List<String> awaitEvents(int count) throws Exception {
+      long deadline = System.currentTimeMillis() + 30_000;
+      List<String> received;
+      while ((received = call(home -> new ArrayList<>(events))).size() < count) {
+        if (System.currentTimeMillis() > deadline) {
+          throw new AssertionError(name + " had only " + received);
+        }
+        Thread.sleep(20);
+      }
+      return received;
     }
 
     /** Runs {@code task} on this participant's executor and returns its result. */
@@ -249,6 +314,79 @@ final class SessionHarness implements AutoCloseable {
 
     HomePieceOfFurniture piece(String id) throws Exception {
       return call(home -> home.getFurniture().stream().filter(p -> p.getId().equals(id)).findFirst().orElse(null));
+    }
+  }
+
+  /** A TCP relay between a guest and the host whose directions can stop carrying, like a stalled network. */
+  static final class Link implements AutoCloseable {
+    private final ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+    private final List<Socket> sockets = Collections.synchronizedList(new ArrayList<>());
+    private volatile boolean upStopped;
+    private volatile boolean downStopped;
+
+    private Link(int hostPort) throws IOException {
+      Thread accept = new Thread(() -> {
+        try {
+          Socket guestSide = server.accept();
+          Socket hostSide = new Socket(InetAddress.getLoopbackAddress(), hostPort);
+          sockets.add(guestSide);
+          sockets.add(hostSide);
+          pump(guestSide.getInputStream(), hostSide.getOutputStream(), () -> upStopped);
+          pump(hostSide.getInputStream(), guestSide.getOutputStream(), () -> downStopped);
+        } catch (IOException e) {
+          // Closed.
+        }
+      }, "link-accept");
+      accept.setDaemon(true);
+      accept.start();
+    }
+
+    int port() {
+      return server.getLocalPort();
+    }
+
+    /** Stops or resumes carrying bytes guest → host ({@code up}) and host → guest ({@code down}). */
+    void carry(boolean up, boolean down) {
+      upStopped = !up;
+      downStopped = !down;
+    }
+
+    private void pump(InputStream in, OutputStream out, BooleanSupplier stopped) {
+      Thread thread = new Thread(() -> {
+        byte[] buffer = new byte[8192];
+        try {
+          while (true) {
+            int read = in.read(buffer);
+            if (read < 0) {
+              break;
+            }
+            // Holds what was read while stopped, so that nothing passes once stopped.
+            while (stopped.getAsBoolean()) {
+              Thread.sleep(10);
+            }
+            out.write(buffer, 0, read);
+          }
+        } catch (IOException | InterruptedException e) {
+          // Closed.
+        }
+        close();
+      }, "link-pump");
+      thread.setDaemon(true);
+      thread.start();
+    }
+
+    @Override
+    public void close() {
+      try {
+        server.close();
+        synchronized (sockets) {
+          for (Socket socket : sockets) {
+            socket.close();
+          }
+        }
+      } catch (IOException ignored) {
+        // Already closed.
+      }
     }
   }
 
