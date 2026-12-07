@@ -1,11 +1,11 @@
-# Conflits : l'hôte ordonne, la dernière écriture gagne par groupe de propriétés
+# Conflicts: the host orders, last write wins per property group
 
-L'hôte applique toutes les opérations dans l'ordre où il les reçoit ; cet ordre est la vérité. Deux modifications concurrentes du même groupe de propriétés (ex. une extrémité d'un mur avec sa jonction, ou position et angle d'un meuble) : la dernière appliquée par l'hôte gagne, en bloc, pour éviter des géométries mi-l'une mi-l'autre. Une suppression gagne contre une modification concurrente.
+The host applies all operations in the order it receives them; this order is the truth. Two concurrent changes to the same property group (e.g. a wall end with its junction, or a piece of furniture's position and angle): the last one applied by the host wins, as a block, to avoid half-and-half geometries. A deletion wins over a concurrent change.
 
 ## Considered Options
 
-- OT ou CRDT : écartés. Ils servent la fusion d'éditions faites hors ligne ou sans autorité centrale ; ici il n'y a pas d'édition hors ligne longue et l'hôte fournit un ordre total gratuitement.
+- OT or CRDT: rejected. They serve to merge edits made offline or without a central authority; here there is no long offline editing and the host provides a total order for free.
 
 ## Consequences
 
-- Un invité applique ses propres modifications immédiatement, sans attendre l'hôte ; le protocole doit garantir qu'il converge quand l'hôte a tranché autrement.
+- A guest applies their own changes immediately, without waiting for the host; the protocol must guarantee that they converge when the host has decided otherwise.

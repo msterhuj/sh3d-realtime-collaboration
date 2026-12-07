@@ -1,19 +1,19 @@
 # RealTimeCollaboration
 
-Plugin Sweet Home 3D (Java, `.sh3p`) pour l'édition multi-utilisateurs en temps réel d'un même plan. Un serveur auto-hébergé est visé pour une v2.
+Sweet Home 3D plugin (Java, `.sh3p`) for real-time multi-user editing of the same plan. A self-hosted server is targeted for a v2.
 
-Docs de conception en français ; identifiants de code en anglais.
+Everything in the repo is in English (code, docs, design docs, commits). The only French doc is `README.fr.md`, kept in sync with `README.md`. The plugin UI is bilingual via `Messages_fr.properties`.
 
 ## Agent skills
 
 ### Issue tracker
 
-Tickets en Markdown local sous `.scratch/`. See `docs/agents/issue-tracker.md`.
+Tickets as local Markdown under `.scratch/`. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
-Labels par défaut (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+Default labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
 
 ### Domain docs
 
-Single-context : `GLOSSARY.md` + `docs/adr/` à la racine. See `docs/agents/domain.md`.
+Single-context: `GLOSSARY.md` + `docs/adr/` at the root. See `docs/agents/domain.md`.

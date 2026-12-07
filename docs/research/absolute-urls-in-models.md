@@ -1,130 +1,130 @@
-# Références hors unité de transfert dans les modèles reçus (URL absolues, chemins locaux)
+# References outside the transfer unit in received models (absolute URLs, local paths)
 
-Recherche du 2026-12-05 pour le ticket `12-url-absolues-modeles-recus`. Menace : un participant authentifié envoie un modèle 3D dont un fichier référence une ressource hors de son unité de transfert (ticket 06) : URL `http:`/`https:`/`ftp:`/`jar:http:`, `file:` local ou UNC, chemin disque brut. À l'ouverture, le récepteur contacte l'hôte choisi par l'attaquant (requête sur le LAN, SSRF, authentification SMB sous Windows) ou lit un fichier local (blocage sur un FIFO, lecture de périphérique).
+Research of 2026-12-05 for ticket `12-absolute-urls-in-received-models`. Threat: an authenticated participant sends a 3D model where one file references a resource outside its transfer unit (ticket 06): an `http:`/`https:`/`ftp:`/`jar:http:` URL, a local or UNC `file:`, a raw disk path. On opening, the receiver contacts the host chosen by the attacker (request on the LAN, SSRF, SMB authentication on Windows) or reads a local file (blocking on a FIFO, reading a device).
 
-Sources :
-- archive officielle `SweetHome3D-7.6.1-src.zip` (SourceForge), lue sans rien exécuter. Chemins relatifs à `src/com/eteks/sweethome3d/`, numéros de ligne de 7.6.1 ;
-- chargeur LightWave : `com.sun.j3d.loaders.lw3d` de `j3dutils`. SH3D en embarque deux versions (`lib/j3dutils.jar` 1.5.2 et `lib/java3d-1.6/j3dutils.jar` 1.6.2, d'après leurs manifestes). Source lue : dépôt `hharrison/java3d-utils`, branche `master` (version 1.6.2, `build.xml`), chemins relatifs à `src/com/sun/j3d/loaders/lw3d/`. Le bytecode des deux jars embarqués a été comparé par `javap` sur les points cités (`getContent`, `TIMG`, `_sequence_`, `LWSC`, `FileInputStream`) : instructions aux mêmes offsets ;
-- JDK : `java/net/URL.java` et `sun/net/www/protocol/{jar,file}/Handler.java` de `src.zip` d'OpenJDK 21.0.1 ; pour Java 8, `jdk/src/{share,windows,solaris}/classes/sun/net/www/protocol/…/Handler.java` du dépôt `openjdk/jdk8u` (branche `master`).
+Sources:
+- official archive `SweetHome3D-7.6.1-src.zip` (SourceForge), read without executing anything. Paths relative to `src/com/eteks/sweethome3d/`, line numbers from 7.6.1;
+- LightWave loader: `com.sun.j3d.loaders.lw3d` from `j3dutils`. SH3D embeds two versions (`lib/j3dutils.jar` 1.5.2 and `lib/java3d-1.6/j3dutils.jar` 1.6.2, according to their manifests). Source read: repository `hharrison/java3d-utils`, branch `master` (version 1.6.2, `build.xml`), paths relative to `src/com/sun/j3d/loaders/lw3d/`. The bytecode of the two embedded jars was compared with `javap` on the cited points (`getContent`, `TIMG`, `_sequence_`, `LWSC`, `FileInputStream`): instructions at the same offsets;
+- JDK: `java/net/URL.java` and `sun/net/www/protocol/{jar,file}/Handler.java` from OpenJDK 21.0.1's `src.zip`; for Java 8, `jdk/src/{share,windows,solaris}/classes/sun/net/www/protocol/…/Handler.java` from the `openjdk/jdk8u` repository (branch `master`).
 
-Complète `xml-hardening.md` (point 6 et §5.3 : ce vecteur, la barrière « pas de DOCTYPE », l'ordre des chargeurs), `sh3d-contents.md` (§5.1 : unité de transfert, recréation par `TemporaryURLContent`) et `sh3d-xml-fragments.md` (surcharge de `parseContent` pour les URL de `Home.xml`), sans les répéter. Ici, il s'agit des références **à l'intérieur des fichiers de modèle**. « inféré » = conclusion tirée de la lecture, non testée. Les mesures des §2 et §4.3 ont été faites avec le JDK seul (OpenJDK 21.0.1 et Corretto 17.0.9, macOS arm64, résultats identiques), sans exécuter de code de SH3D ni de Java 3D. **Java 8 n'a pas été exécuté** : seul son code a été lu.
+Complements `xml-hardening.md` (point 6 and §5.3: this vector, the "no DOCTYPE" barrier, the order of loaders), `sh3d-contents.md` (§5.1: transfer unit, re-creation through `TemporaryURLContent`) and `sh3d-xml-fragments.md` (override of `parseContent` for the URLs in `Home.xml`), without repeating them. Here, the subject is the references **inside model files**. "inferred" = conclusion drawn from reading, not tested. The measurements of §2 and §4.3 were made with the JDK alone (OpenJDK 21.0.1 and Corretto 17.0.9, macOS arm64, identical results), without executing any SH3D or Java 3D code. **Java 8 was not executed**: only its code was read.
 
-## Résumé
+## Summary
 
-1. **Tous les chargeurs sont atteints par tout modèle reçu, et un chargeur peut faire sa requête avant d'échouer.** `ModelManager.loadModel` essaie OBJ, DAE, 3DS puis LWS sur la même URL, quel que soit le nom (`xml-hardening.md` §1.2). La base de résolution est toujours l'URL du contenu (aucun `setBaseUrl`). Les ressources sont lues **pendant** l'analyse : `mtllib` avant la fin du fichier OBJ, `init_from` avant une erreur XML plus loin. Un modèle qui échoue partout a donc déjà fait toutes ses requêtes. De plus, `OBJLoader` ignore les lignes inconnues : il lit ligne à ligne un `.dae` ou un texte quelconque et exécute toute ligne `mtllib` qu'il y trouve.
-2. **OBJ, DAE et 3DS résolvent par `new URL(base, référence)`** (`OBJLoader.java:1594, 1810`, `DAELoader.java:668`, `Max3DSLoader.java:1358`). Les références lues sont `mtllib` (fichier OBJ), `map_Kd` (MTL), `init_from` (DAE) et `MATERIAL_MAPNAME` (3DS). Une valeur dotée d'un schéma connu du JDK remplace la base : `http:`, `https:`, `ftp:`, `file:`, `jar:…`, `jrt:`, `mailto:`, y compris en majuscules ou précédée d'espaces ou de `url:` (mesuré). Un schéma inconnu (`C:\…`, `foo:`) lève `MalformedURLException`, que les chargeurs ignorent.
-3. **Une base `jar:` confine toutes les références relatives au zip, une base `file:` non** (mesuré, et code identique en 8, 17 et 21). Avec `jar:file:/…/recu.zip!/m/model.obj`, `../../../etc/passwd`, `/x`, `//evil/share/x` et `\\evil\x` restent des entrées du même zip. Avec une base `file:`, `../` remonte l'arborescence du récepteur et `//evil/share/x` devient `file://evil/share/x`. Sous Windows, ce dernier est ouvert comme chemin UNC `\\evil\share\x` (authentification SMB), puis en FTP. Sous Unix, il est ouvert en FTP (`file/Handler.java`).
-4. **Le chargeur LWS est d'une autre nature : chemins disque bruts et URL construites par concaténation.** `TIMG` (textures LWO) est ouvert par `new FileInputStream(chemin)`. Un objet `_sequence_` est lu par `FileReader`. `LoadObject` essaie `new URL(base + fichier)`, puis `new URL(fichier)` seul, avec `getContent()` à chaque essai. Avec une base `jar:`, la base reconstruite devient `jar:file://<1er segment du chemin>/…` : le premier dossier devient un nom d'hôte, d'où une tentative FTP (UNC sous Windows) même pour un LWS légitime (mesuré pour la chaîne, connexion inférée du code). Aucune base ne confine ces références.
-5. **Les modèles légitimes n'utilisent que des références relatives.** Le catalogue par défaut compte 178 entrées, toutes en OBJ ; aucune de ses 171 `.obj` et 84 `.mtl` n'est refusée par le contrôle du §4 (mesuré). L'assistant d'import réécrit tout modèle importé d'un fichier seul en OBJ, avec des noms de fichier nus (`OBJWriter`). Seuls les **imports de zip** sont gardés tels quels : un `.dae` exporté avec un `init_from` absolu (`file:///C:/…`) y est possible (inféré, aucun corpus relevé). Il serait refusé, alors qu'il n'affiche de toute façon pas sa texture ailleurs que chez son auteur. Un LWS dans un zip ne se charge déjà pas dans SH3D (inféré du point 4).
-6. **Les gardes globales à la JVM ne tiennent pas.** `URL.setURLStreamHandlerFactory` ne peut redéfinir ni `file` ni un gestionnaire déjà en cache. Le `SecurityManager` est désactivé par défaut depuis Java 18. Un `ProxySelector` ne voit pas `file:`. Remplacer la base par une URL à gestionnaire maison laisse passer les références absolues, qui sont justement le problème.
-7. **Garde retenue (coût faible)** : toujours matérialiser un modèle reçu dans un zip, puis, avant la `TemporaryURLContent`, contrôler les références avec les règles de **tous** les chargeurs à la fois. Le JDK sert d'oracle : on accepte une référence si `new URL(base, réf)` lève une exception ou reste dans le même zip ; on refuse sinon. On refuse aussi tout fichier principal qui commence par `LWSC`. Sur JDK 17 et 21, le contrôle analyse environ 300 Mo/s (le plus gros modèle du catalogue, 5,6 Mo : 14 à 18 ms). Il ne refuse rien dans le catalogue et refuse tous les cas hostiles testés. Environ 80 lignes, dont la passe SAX fusionnée avec la barrière DOCTYPE.
+1. **All loaders are reached by any received model, and a loader can make its request before failing.** `ModelManager.loadModel` tries OBJ, DAE, 3DS then LWS on the same URL, whatever the name (`xml-hardening.md` §1.2). The resolution base is always the content's URL (no `setBaseUrl`). Resources are read **during** parsing: `mtllib` before the end of the OBJ file, `init_from` before an XML error further on. A model that fails everywhere has therefore already made all its requests. Moreover, `OBJLoader` ignores unknown lines: it reads a `.dae` or any text line by line and executes any `mtllib` line it finds there.
+2. **OBJ, DAE and 3DS resolve through `new URL(base, reference)`** (`OBJLoader.java:1594, 1810`, `DAELoader.java:668`, `Max3DSLoader.java:1358`). The references read are `mtllib` (OBJ file), `map_Kd` (MTL), `init_from` (DAE) and `MATERIAL_MAPNAME` (3DS). A value with a scheme known to the JDK replaces the base: `http:`, `https:`, `ftp:`, `file:`, `jar:…`, `jrt:`, `mailto:`, including in upper case or preceded by spaces or `url:` (measured). An unknown scheme (`C:\…`, `foo:`) raises `MalformedURLException`, which the loaders ignore.
+3. **A `jar:` base confines all relative references to the zip, a `file:` base does not** (measured, and identical code in 8, 17 and 21). With `jar:file:/…/recu.zip!/m/model.obj`, `../../../etc/passwd`, `/x`, `//evil/share/x` and `\\evil\x` remain entries of the same zip. With a `file:` base, `../` climbs up the receiver's tree and `//evil/share/x` becomes `file://evil/share/x`. On Windows, the latter is opened as the UNC path `\\evil\share\x` (SMB authentication), then over FTP. On Unix, it is opened over FTP (`file/Handler.java`).
+4. **The LWS loader is of another kind: raw disk paths and URLs built by concatenation.** `TIMG` (LWO textures) is opened through `new FileInputStream(path)`. A `_sequence_` object is read through `FileReader`. `LoadObject` tries `new URL(base + file)`, then `new URL(file)` alone, with `getContent()` on each attempt. With a `jar:` base, the rebuilt base becomes `jar:file://<1st path segment>/…`: the first folder becomes a host name, hence an FTP attempt (UNC on Windows) even for a legitimate LWS (measured for the string, connection inferred from the code). No base confines these references.
+5. **Legitimate models only use relative references.** The default catalog has 178 entries, all OBJ; none of its 171 `.obj` and 84 `.mtl` files is rejected by the check of §4 (measured). The import wizard rewrites any model imported from a single file as OBJ, with bare file names (`OBJWriter`). Only **zip imports** are kept as is: a `.dae` exported with an absolute `init_from` (`file:///C:/…`) is possible there (inferred, no corpus surveyed). It would be rejected, while it does not display its texture anywhere but on its author's machine anyway. An LWS inside a zip already does not load in SH3D (inferred from point 4).
+6. **JVM-wide guards do not hold.** `URL.setURLStreamHandlerFactory` can redefine neither `file` nor an already cached handler. The `SecurityManager` is disabled by default since Java 18. A `ProxySelector` does not see `file:`. Replacing the base with a URL with a custom handler lets absolute references through, and they are precisely the problem.
+7. **Chosen guard (low cost)**: always materialize a received model in a zip, then, before the `TemporaryURLContent`, check the references with the rules of **all** loaders at once. The JDK serves as the oracle: a reference is accepted if `new URL(base, ref)` throws an exception or stays in the same zip; it is rejected otherwise. Any main file starting with `LWSC` is also rejected. On JDK 17 and 21, the check analyses about 300 MB/s (the largest model in the catalog, 5.6 MB: 14 to 18 ms). It rejects nothing in the catalog and rejects all hostile cases tested. About 80 lines, including the SAX pass merged with the DOCTYPE barrier.
 
-**Recommandation** : appliquer le §5 à chaque contenu de modèle reçu (en session, à l'arrivée, chez l'hôte comme chez l'invité). Ouvrir deux tickets : sort d'un asset refusé, et bornes de ressources des contenus reçus (§7).
+**Recommendation**: apply §5 to each received model content (in session, at arrival, on the host as on the guest). Open two tickets: fate of a refused asset, and resource bounds of received contents (§7).
 
 ---
 
-## 1. Qui résout quoi
+## 1. Who resolves what
 
-### 1.1 Chemin commun
+### 1.1 Common path
 
-- `ModelManager.loadModel(Content)` (`j3d/ModelManager.java:914-1030`) instancie `OBJLoader`, `DAELoader`, `Max3DSLoader` et `Lw3dLoader` (l. 922-925), plus les classes listées dans la propriété système `com.eteks.sweethome3d.j3d.additionalLoaderClasses` (l. 217, 239-249). Elle appelle `loader.load(urlContent.getURL())` (l. 975, 985), sans `setBaseUrl` ni `setBasePath`. La base de résolution est donc l'URL du contenu lui-même.
-- Le premier chargeur qui réussit l'emporte. `IllegalArgumentException`, `IncorrectFormatException`, `ParsingErrorException` et `IOException` font passer au suivant (l. 1003-1010). Un modèle vide (« Empty model ») compte aussi comme un échec.
-- Conséquence (inféré) : chaque chargeur s'exécute jusqu'à sa première erreur. Toutes les références qu'il a rencontrées d'ici là ont déjà été ouvertes. Le contrôle doit donc appliquer **l'union** des règles des quatre chargeurs au fichier principal, quel que soit le format réel.
+- `ModelManager.loadModel(Content)` (`j3d/ModelManager.java:914-1030`) instantiates `OBJLoader`, `DAELoader`, `Max3DSLoader` and `Lw3dLoader` (l. 922-925), plus the classes listed in the system property `com.eteks.sweethome3d.j3d.additionalLoaderClasses` (l. 217, 239-249). It calls `loader.load(urlContent.getURL())` (l. 975, 985), without `setBaseUrl` or `setBasePath`. The resolution base is therefore the URL of the content itself.
+- The first loader that succeeds wins. `IllegalArgumentException`, `IncorrectFormatException`, `ParsingErrorException` and `IOException` move on to the next one (l. 1003-1010). An empty model ("Empty model") also counts as a failure.
+- Consequence (inferred): each loader runs until its first error. All references it met up to then have already been opened. The check must therefore apply **the union** of the rules of the four loaders to the main file, whatever the actual format.
 
-### 1.2 OBJ et MTL (`j3d/OBJLoader.java`, SH3D)
+### 1.2 OBJ and MTL (`j3d/OBJLoader.java`, SH3D)
 
-| Référence | Où | Résolution | Ligne |
+| Reference | Where | Resolution | Line |
 |---|---|---|---|
-| `mtllib a.mtl [b.mtl …]` | fichier principal | chaque mot (séparé par une espace), puis la chaîne entière si aucun mot n'est valide ; `new URL(baseUrl, f.replace("%","%25").replace("#","%23"))` | 1483-1504, 1590-1600 |
-| `map_Kd [-options] img` | tout MTL lu | le dernier mot, puis la chaîne entière ; même `new URL(baseUrl, …)`. La base est celle de l'**OBJ**, pas celle du MTL | 1760-1782, 1804-1821 |
+| `mtllib a.mtl [b.mtl …]` | main file | each word (separated by a space), then the whole string if no word is valid; `new URL(baseUrl, f.replace("%","%25").replace("#","%23"))` | 1483-1504, 1590-1600 |
+| `map_Kd [-options] img` | any MTL read | the last word, then the whole string; same `new URL(baseUrl, …)`. The base is the **OBJ**'s, not the MTL's | 1760-1782, 1804-1821 |
 
-- Ouverture : `url.openConnection().getInputStream()` (l. 1066-1072). Rien n'est filtré : tout gestionnaire du JDK convient.
-- Aucune autre directive ne lit de fichier (`map_Ks`, `bump`, `refl`… tombent dans la branche « ligne ignorée »).
-- Tokeniseur (l. 1523-1538) : décodage ISO-8859-1. Les mots sont faits de `!`…`~` et `0x80`…`0xFF`. Séparateurs : espace, tabulation, `\n`, `\r`. Les autres caractères de contrôle sont des jetons isolés. Une ligne qui commence par un mot inconnu est **ignorée** (l. 1505-1511), d'où le point 1 du résumé : `<?xml …` ou `<library_images>` sont des mots inconnus. Après une directive, la fin de ligne est exigée (l. 1514-1517). L'exception arrive **après** l'ouverture du MTL.
-- Base `null` (lecture depuis un `Reader`) : `new FileInputStream(f)`. SH3D n'emprunte pas ce chemin (il passe toujours une URL).
+- Opening: `url.openConnection().getInputStream()` (l. 1066-1072). Nothing is filtered: any JDK handler will do.
+- No other directive reads a file (`map_Ks`, `bump`, `refl`… fall into the "ignored line" branch).
+- Tokenizer (l. 1523-1538): ISO-8859-1 decoding. Words are made of `!`…`~` and `0x80`…`0xFF`. Separators: space, tab, `\n`, `\r`. Other control characters are standalone tokens. A line starting with an unknown word is **ignored** (l. 1505-1511), hence point 1 of the summary: `<?xml …` or `<library_images>` are unknown words. After a directive, an end of line is required (l. 1514-1517). The exception comes **after** the MTL is opened.
+- `null` base (reading from a `Reader`): `new FileInputStream(f)`. SH3D does not take this path (it always passes a URL).
 
 ### 1.3 Collada (`j3d/DAELoader.java`, SH3D)
 
-- Seule référence externe : le texte de `init_from` dans un `image` qui a un `id` (l. 287, 579-581). `new URL(this.baseUrl, texte.replace("#", "%23"))`, puis `openStream` et `ImageIO.read` (l. 663-680). Le texte est celui accumulé depuis le dernier `startElement` (remise à zéro l. 270, `characters` l. 531-533), puis `trim()` (l. 619-621).
-- Les `url`/`source`/`target` de `instance_geometry`, `instance_controller`, `instance_node`, `instance_material`, `instance_effect`, `instance_visual_scene` ne sont pris en compte **que** s'ils commencent par `#` (l. 293, 427, 459, 477, 517). Les références vers d'autres documents sont ignorées. Le `init_from` d'un `surface` désigne un id d'image, pas un fichier (l. 720).
-- La requête a lieu pendant le parse SAX. Une erreur fatale plus loin dans le document ne l'annule pas.
+- Only external reference: the text of `init_from` in an `image` that has an `id` (l. 287, 579-581). `new URL(this.baseUrl, text.replace("#", "%23"))`, then `openStream` and `ImageIO.read` (l. 663-680). The text is the one accumulated since the last `startElement` (reset l. 270, `characters` l. 531-533), then `trim()` (l. 619-621).
+- The `url`/`source`/`target` of `instance_geometry`, `instance_controller`, `instance_node`, `instance_material`, `instance_effect`, `instance_visual_scene` are taken into account **only** if they start with `#` (l. 293, 427, 459, 477, 517). References to other documents are ignored. The `init_from` of a `surface` designates an image id, not a file (l. 720).
+- The request happens during the SAX parse. A fatal error further on in the document does not cancel it.
 
 ### 1.4 3DS (`j3d/Max3DSLoader.java`, SH3D)
 
-- Seule référence : la chaîne du bloc `MATERIAL_MAPNAME` (0xA300) dans un `MATERIAL_TEXMAP` (0xA200) (l. 1122-1123, 1240-1246). Les autres cartes (bump, spéculaire…) sont sautées. La chaîne est lue jusqu'au `\0`, en ISO-8859-1 (l. 1624-1636).
-- Résolution : `new URL(baseUrl, nom.replace("%","%25").replace("#","%23"))` (l. 1353-1360). Si l'image n'est pas trouvée, le chargeur cherche le même nom à la casse près : dans le dossier parent pour une base `file:` (l. 1275-1289), dans les entrées **du même zip** pour une base `jar:` (l. 1290-1300, 1307-1348). Le résultat est relu par un nom relatif.
+- Only reference: the string of the `MATERIAL_MAPNAME` chunk (0xA300) inside a `MATERIAL_TEXMAP` (0xA200) (l. 1122-1123, 1240-1246). The other maps (bump, specular…) are skipped. The string is read up to `\0`, in ISO-8859-1 (l. 1624-1636).
+- Resolution: `new URL(baseUrl, name.replace("%","%25").replace("#","%23"))` (l. 1353-1360). If the image is not found, the loader looks for the same name ignoring case: in the parent folder for a `file:` base (l. 1275-1289), in the entries **of the same zip** for a `jar:` base (l. 1290-1300, 1307-1348). The result is read again through a relative name.
 
 ### 1.5 LightWave (`com.sun.j3d.loaders.lw3d`, Java 3D)
 
-- **En-tête** : `load(Reader)` exige que le premier jeton soit `LWSC` (`Lw3dLoader.java:188`). Le tokeniseur (l. 575-599) traite `0`…`' '` comme des blancs, et `/` est un caractère de mot, donc pas de commentaire possible avant. Toute référence LWS est donc derrière ce contrôle. Le flux est décodé avec le **jeu de caractères par défaut** (`new InputStreamReader(…)` l. 144-145).
-- **Base** : `setInternalBaseUrl` (l. 353-379) découpe `url.toString()` sur `/` et `\`, puis recolle les morceaux. Le premier morceau prend `//` s'il ne commence pas par `file:`. Pour `jar:file:/Users/…/recu.zip!/scene.lws`, on obtient `jar:file://Users/…/recu.zip!/`. Mesuré : l'URL interne est `file://Users/…`, d'hôte `Users` (`C` pour un chemin Windows).
-- **`LoadObject <fichier>`** (`Lw3dLoader.java:222-235`, `LwsObject.java:119, 150-164`) → `getQualifiedURL` (`LwsObject.java:326-365`). Trois essais, chacun suivi de `url.getContent()` :
-  1. `new URL(base + fichier)`, par concaténation de chaînes ;
-  2. `new URL(fichier)`, donc toute URL absolue ;
-  3. `new URL(protocole + ":" + fichier)`.
+- **Header**: `load(Reader)` requires the first token to be `LWSC` (`Lw3dLoader.java:188`). The tokenizer (l. 575-599) treats `0`…`' '` as whitespace, and `/` is a word character, so no comment is possible before it. Every LWS reference is therefore behind this check. The stream is decoded with the **default charset** (`new InputStreamReader(…)` l. 144-145).
+- **Base**: `setInternalBaseUrl` (l. 353-379) splits `url.toString()` on `/` and `\`, then glues the pieces back together. The first piece gets `//` if it does not start with `file:`. For `jar:file:/Users/…/recu.zip!/scene.lws`, the result is `jar:file://Users/…/recu.zip!/`. Measured: the internal URL is `file://Users/…`, with host `Users` (`C` for a Windows path).
+- **`LoadObject <file>`** (`Lw3dLoader.java:222-235`, `LwsObject.java:119, 150-164`) → `getQualifiedURL` (`LwsObject.java:326-365`). Three attempts, each followed by `url.getContent()`:
+  1. `new URL(base + file)`, by string concatenation;
+  2. `new URL(file)`, hence any absolute URL;
+  3. `new URL(protocol + ":" + file)`.
 
-  Avec la base ci-dessus, le premier essai ouvre `file://Users/…`. Sous Unix, `file/Handler` tente alors une connexion FTP vers l'hôte `Users` (`Handler.java:64-86` en 21, `solaris/…/file/Handler.java:85-91` en 8). Sous Windows, il tente l'UNC `\\Users\…` puis le FTP (`windows/…/file/Handler.java:80-110`). Inféré du code : non exécuté.
-- **`TIMG`** (texture d'un `.lwo`) : `new TargaReader(imageFile)` → `new FileInputStream(imageFile)` (`LwoTexture.java:217-235`, `TargaReader.java:68-72`). C'est un chemin disque **brut**, relatif au dossier courant du processus, absolu, ou UNC sous Windows.
-- **`_sequence_`** dans un nom d'objet : `new File(suite).exists()` puis `new SequenceReader(suite)` → `FileReader` (`LwsObject.java:413, 442-462`, `SequenceReader.java:80-88`). C'est aussi un chemin disque brut.
-- Conséquence : rien ne confine ces références, ni une base `jar:` ni une analyse d'URL. Un LWS légitime dans un zip échoue de toute façon : les trois essais échouent, `MalformedURLException` → `FileNotFoundException`, et c'est le dernier chargeur (inféré).
+  With the base above, the first attempt opens `file://Users/…`. On Unix, `file/Handler` then attempts an FTP connection to host `Users` (`Handler.java:64-86` in 21, `solaris/…/file/Handler.java:85-91` in 8). On Windows, it attempts the UNC `\\Users\…` then FTP (`windows/…/file/Handler.java:80-110`). Inferred from the code: not executed.
+- **`TIMG`** (texture of a `.lwo`): `new TargaReader(imageFile)` → `new FileInputStream(imageFile)` (`LwoTexture.java:217-235`, `TargaReader.java:68-72`). It is a **raw** disk path, relative to the process's current directory, absolute, or UNC on Windows.
+- **`_sequence_`** in an object name: `new File(rest).exists()` then `new SequenceReader(rest)` → `FileReader` (`LwsObject.java:413, 442-462`, `SequenceReader.java:80-88`). This is also a raw disk path.
+- Consequence: nothing confines these references, neither a `jar:` base nor URL analysis. A legitimate LWS inside a zip fails anyway: all three attempts fail, `MalformedURLException` → `FileNotFoundException`, and it is the last loader (inferred).
 
-### 1.6 Récapitulatif
+### 1.6 Recap
 
-| Chargeur | Références | Mécanisme | Absolu accepté | Atteint pour un modèle reçu |
+| Loader | References | Mechanism | Absolute accepted | Reached for a received model |
 |---|---|---|---|---|
-| OBJ | `mtllib` (principal), `map_Kd` (MTL) | `new URL(base, réf)` | oui, tout schéma du JDK | toujours (1er) |
-| DAE | `init_from` d'un `image` | `new URL(base, réf)` | oui | si OBJ échoue |
-| 3DS | `MATERIAL_MAPNAME` | `new URL(base, réf)`, puis recherche à la casse près dans le même dossier ou zip | oui | si OBJ et DAE échouent |
-| LWS | `LoadObject`, `TIMG` (LWO), `_sequence_` | concaténation + `new URL(réf)` + `getContent()` ; `FileInputStream`/`FileReader` sur chemin brut | oui, plus les chemins disque | si les trois autres échouent et que le fichier commence par `LWSC` |
+| OBJ | `mtllib` (main), `map_Kd` (MTL) | `new URL(base, ref)` | yes, any JDK scheme | always (1st) |
+| DAE | `init_from` of an `image` | `new URL(base, ref)` | yes | if OBJ fails |
+| 3DS | `MATERIAL_MAPNAME` | `new URL(base, ref)`, then case-insensitive lookup in the same folder or zip | yes | if OBJ and DAE fail |
+| LWS | `LoadObject`, `TIMG` (LWO), `_sequence_` | concatenation + `new URL(ref)` + `getContent()`; `FileInputStream`/`FileReader` on a raw path | yes, plus disk paths | if the other three fail and the file starts with `LWSC` |
 
-## 2. Ce qu'une base `jar:` confine (mesures)
+## 2. What a `jar:` base confines (measurements)
 
-Programme JDK seul : `new URL(base, spec)` pour une base `jar:file:/tmp/sh3d/recv123.zip!/dir/model.obj` et une base `file:/tmp/sh3d/recv123.obj`. Résultats identiques sous 17.0.9 et 21.0.1.
+JDK-only program: `new URL(base, spec)` for a `jar:file:/tmp/sh3d/recv123.zip!/dir/model.obj` base and a `file:/tmp/sh3d/recv123.obj` base. Identical results on 17.0.9 and 21.0.1.
 
-| `spec` | base `jar:` | base `file:` |
+| `spec` | `jar:` base | `file:` base |
 |---|---|---|
-| `tex.png`, `sub/tex.png` | dans le zip | dossier du récepteur |
-| `/tex.png`, `../tex.png`, `../../../../etc/passwd` | dans le zip (`!/tex.png`, `!/etc/passwd`) | **`file:/tex.png`, `file:/tmp/tex.png`**… |
-| `//evil/share/x.png` | dans le zip (`!//evil/share/x.png`) | **`file://evil/share/x.png`** (UNC sous Windows) |
-| `\\evil\share\x.png` | dans le zip | dossier du récepteur |
-| `C:\tex\wood.jpg`, `c:/tex/wood.jpg`, `foo:bar`, `netdoc:/x` | `MalformedURLException` | idem |
-| `file:/etc/passwd`, `file:///…`, `FILE:/…`, `file://evil/share/x.png` | **sort** | **sort** |
-| `http://…`, `HTTP://…`, `␠http://…`, `url:http://…`, `https:`, `ftp:` | **sort** | **sort** |
-| `jar:http://evil/x.zip!/a.png`, `jar:file:/tmp/other.zip!/a.png` | **sort** | **sort** |
-| `jrt:/java.base`, `mailto:a@b` | **sort** | **sort** |
-| `a b:c`, `x!/y.png`, `#frag`, `?q` | dans le zip | dossier du récepteur |
+| `tex.png`, `sub/tex.png` | in the zip | receiver's folder |
+| `/tex.png`, `../tex.png`, `../../../../etc/passwd` | in the zip (`!/tex.png`, `!/etc/passwd`) | **`file:/tex.png`, `file:/tmp/tex.png`**… |
+| `//evil/share/x.png` | in the zip (`!//evil/share/x.png`) | **`file://evil/share/x.png`** (UNC on Windows) |
+| `\\evil\share\x.png` | in the zip | receiver's folder |
+| `C:\tex\wood.jpg`, `c:/tex/wood.jpg`, `foo:bar`, `netdoc:/x` | `MalformedURLException` | same |
+| `file:/etc/passwd`, `file:///…`, `FILE:/…`, `file://evil/share/x.png` | **escapes** | **escapes** |
+| `http://…`, `HTTP://…`, `␠http://…`, `url:http://…`, `https:`, `ftp:` | **escapes** | **escapes** |
+| `jar:http://evil/x.zip!/a.png`, `jar:file:/tmp/other.zip!/a.png` | **escapes** | **escapes** |
+| `jrt:/java.base`, `mailto:a@b` | **escapes** | **escapes** |
+| `a b:c`, `x!/y.png`, `#frag`, `?q` | in the zip | receiver's folder |
 
-Pourquoi (sources) :
-- `URL(URL, String)` retire les caractères `<= ' '` aux deux bouts et un préfixe `url:` (`URL.java:713-722` en 21). Il reconnaît un schéma avant le premier `/` (l. 730-736). Il n'hérite du contexte que si le schéma est absent ou identique (l. 742-768).
-- `jar/Handler.parseContextSpec` garde tout ce qui précède `!/` et n'ajoute la référence qu'après (`Handler.java:190-213` en 21, `jdk8u` `share/…/jar/Handler.java:197-221`). La canonisation (`../`) ne s'applique qu'après `!/` (l. 164-168 en 21, l. 166-175 en 8). Une référence relative ne peut donc pas sortir du zip, quel que soit le nombre de `../`.
-- `JarURLConnection` coupe au **premier** `!/` : `x!/y.png` désigne l'entrée `dir/x!/y.png` du même zip.
+Why (sources):
+- `URL(URL, String)` strips characters `<= ' '` at both ends and a `url:` prefix (`URL.java:713-722` in 21). It recognizes a scheme before the first `/` (l. 730-736). It only inherits from the context if the scheme is absent or identical (l. 742-768).
+- `jar/Handler.parseContextSpec` keeps everything before `!/` and only appends the reference after it (`Handler.java:190-213` in 21, `jdk8u` `share/…/jar/Handler.java:197-221`). Canonicalization (`../`) only applies after `!/` (l. 164-168 in 21, l. 166-175 in 8). A relative reference therefore cannot leave the zip, however many `../` it has.
+- `JarURLConnection` splits at the **first** `!/`: `x!/y.png` designates the entry `dir/x!/y.png` of the same zip.
 
-Effets d'une référence qui sort (inféré du code JDK, non exécuté contre un vrai serveur) :
-- `http:`/`https:` : requête GET vers n'importe quel hôte et port, y compris sur le LAN ou `localhost` (SSRF en lecture seule, balise). L'attaquant connaît déjà l'IP du récepteur, qui est connecté à lui. Le danger est donc la requête vers des tiers, pas la fuite d'IP ;
-- `ftp:` : connexion TCP vers n'importe quel port ;
-- `jar:http:` : téléchargement complet d'une archive dans le cache JDK ;
-- `file:` local : lecture de n'importe quel fichier comme image ou MTL. Le contenu reste chez le récepteur (aucun canal de retour dans notre protocole), mais un FIFO ou `/dev/stdin` bloque le fil de chargement ;
-- `file://hôte/…` : sous Windows, l'accès UNC s'authentifie en SMB auprès de l'hôte de l'attaquant (fuite de hachage NTLM), avant de basculer en FTP.
+Effects of a reference that escapes (inferred from the JDK code, not executed against a real server):
+- `http:`/`https:`: GET request to any host and port, including on the LAN or `localhost` (read-only SSRF, beacon). The attacker already knows the IP of the receiver, which is connected to it. The danger is therefore the request to third parties, not the IP leak;
+- `ftp:`: TCP connection to any port;
+- `jar:http:`: full download of an archive into the JDK cache;
+- local `file:`: reading any file as an image or MTL. The content stays at the receiver (no return channel in our protocol), but a FIFO or `/dev/stdin` blocks the loading thread;
+- `file://host/…`: on Windows, the UNC access authenticates over SMB to the attacker's host (NTLM hash leak), before falling back to FTP.
 
-## 3. Contenus légitimes : qui utilise des références absolues ?
+## 3. Legitimate contents: who uses absolute references?
 
-- **Catalogue par défaut** : `io/DefaultFurnitureCatalog.properties` a 178 entrées `model#`, **toutes** `.obj`. Aucune `mtllib`/`map_Kd` des 173 `.obj` et 84 `.mtl` des sources ne contient `:`, ne commence par `/` ni ne contient `..`. Les valeurs sont des noms nus, parfois avec espaces (`TV Stand_136.mtl`) ou options (`map_Kd -bm 0.0000 Fabric_877.jpg`). Le contrôle du §4 sur les 171 `.obj` de `io/resources` (avec tous les fichiers de leur dossier comme MTL potentiels) : **0 refus** (mesuré). Rappel : ces contenus ne sont normalement pas transférés (`catalogId` + digest, `sh3d-contents.md` §5.2).
-- **Import d'un fichier seul** (OBJ, DAE, 3DS, LWS) : l'assistant charge le modèle, puis le réécrit en OBJ dans un zip (`swing/ImportedFurnitureWizardStepsPanel.java:1238-1241, 1448-1464`). `OBJWriter` écrit `mtllib` et `map_Kd` avec `File.getName()`, donc des noms nus (`j3d/OBJWriter.java:324, 1384`). Les références absolues de l'original ont été résolues **chez l'importeur**, au moment de l'import. Ce qui est enregistré et transmis est toujours conforme.
-- **Import d'un zip** : l'assistant garde le zip tel quel et pointe la première entrée chargeable (`ImportedFurnitureWizardStepsPanel.java:1270-1340`). C'est le seul chemin par lequel une référence absolue entre dans une maison.
-  - Les exporteurs Collada qui écrivent `init_from` en `file:///C:/…` produiraient un modèle refusé (inféré, aucun corpus relevé). Ce modèle n'affiche déjà sa texture que sur la machine qui a le fichier.
-  - Un `map_Kd C:\…` (chemin Windows sans schéma) n'est **pas** refusé, puisque `MalformedURLException`. SH3D l'ignore déjà.
-- **Bibliothèques `.sh3f`** : produites par l'éditeur de bibliothèques, qui réutilise l'assistant (inféré). Même profil que ci-dessus.
-- **LWS** : importé seul, il est converti en OBJ. Dans un zip, il ne se charge pas (§1.5). Refuser tout fichier principal `LWSC` ne coûte donc rien en pratique (inféré).
+- **Default catalog**: `io/DefaultFurnitureCatalog.properties` has 178 `model#` entries, **all** `.obj`. No `mtllib`/`map_Kd` of the 173 `.obj` and 84 `.mtl` files of the sources contains `:`, starts with `/` or contains `..`. The values are bare names, sometimes with spaces (`TV Stand_136.mtl`) or options (`map_Kd -bm 0.0000 Fabric_877.jpg`). The check of §4 on the 171 `.obj` files of `io/resources` (with all files of their folder as potential MTLs): **0 rejections** (measured). Reminder: these contents are normally not transferred (`catalogId` + digest, `sh3d-contents.md` §5.2).
+- **Single-file import** (OBJ, DAE, 3DS, LWS): the wizard loads the model, then rewrites it as OBJ inside a zip (`swing/ImportedFurnitureWizardStepsPanel.java:1238-1241, 1448-1464`). `OBJWriter` writes `mtllib` and `map_Kd` with `File.getName()`, hence bare names (`j3d/OBJWriter.java:324, 1384`). The absolute references of the original were resolved **on the importer's machine**, at import time. What is saved and transmitted is always compliant.
+- **Zip import**: the wizard keeps the zip as is and points to the first loadable entry (`ImportedFurnitureWizardStepsPanel.java:1270-1340`). It is the only path through which an absolute reference enters a home.
+  - Collada exporters that write `init_from` as `file:///C:/…` would produce a rejected model (inferred, no corpus surveyed). That model already only displays its texture on the machine that has the file.
+  - A `map_Kd C:\…` (Windows path without a scheme) is **not** rejected, since `MalformedURLException`. SH3D already ignores it.
+- **`.sh3f` libraries**: produced by the library editor, which reuses the wizard (inferred). Same profile as above.
+- **LWS**: imported alone, it is converted to OBJ. Inside a zip, it does not load (§1.5). Rejecting any `LWSC` main file therefore costs nothing in practice (inferred).
 
 ## 4. Options
 
-### 4.1 Retenue : zip systématique + contrôle des références par oracle JDK
+### 4.1 Chosen: systematic zip + reference check through a JDK oracle
 
-**Étape 1 : toujours une base `jar:`.** Un modèle reçu est toujours matérialisé dans un zip temporaire, même s'il n'a qu'une entrée. Cela modifie `sh3d-contents.md` §5.1, qui prévoyait un fichier simple pour un « OBJ sans dépendance ». Avec une base `file:`, `../` et `//hôte/` sortent sans schéma (§2). Le digest ne change pas : il porte sur les octets des entrées, sans les noms (`sh3d-contents.md` point 3). La sauvegarde recopie le zip sous `N/…` (règle (c)) (inféré).
+**Step 1: always a `jar:` base.** A received model is always materialized in a temporary zip, even if it has only one entry. This changes `sh3d-contents.md` §5.1, which planned a plain file for an "OBJ without dependencies". With a `file:` base, `../` and `//host/` escape without a scheme (§2). The digest does not change: it covers the bytes of the entries, without the names (`sh3d-contents.md` point 3). Saving copies the zip under `N/…` (rule (c)) (inferred).
 
-**Étape 2 : construire le zip nous-mêmes à partir des entrées reçues, et contrôler ces mêmes octets.** `JarURLConnection` lit via le répertoire central (`ZipFile`), alors qu'un `ZipInputStream` lit les en-têtes locaux. Si l'on contrôlait le zip reçu avec l'un et que SH3D le lisait avec l'autre, un zip forgé (entrées en double, répertoire central incohérent) pourrait montrer des octets différents à chacun. `ZipOutputStream.putNextEntry` refuse les noms en double (`ZipException: duplicate entry`).
+**Step 2: build the zip ourselves from the received entries, and check those same bytes.** `JarURLConnection` reads through the central directory (`ZipFile`), whereas a `ZipInputStream` reads the local headers. If the received zip were checked with one and SH3D read it with the other, a forged zip (duplicate entries, inconsistent central directory) could show different bytes to each. `ZipOutputStream.putNextEntry` rejects duplicate names (`ZipException: duplicate entry`).
 
-**Étape 3 : contrôle**, avec `base` = l'URL exacte de la future `TemporaryURLContent` et `préfixe` = `base.getFile()` jusqu'au premier `!/` inclus :
+**Step 3: check**, with `base` = the exact URL of the future `TemporaryURLContent` and `prefix` = `base.getFile()` up to and including the first `!/`:
 
 ```java
 static boolean escapes(URL base, String prefix, String spec) {
@@ -137,83 +137,83 @@ static boolean escapes(URL base, String prefix, String spec) {
 }
 ```
 
-Règles, union des quatre chargeurs, appliquées quel que soit le nom de l'entrée :
-1. **LWS** : si l'entrée principale, après les octets `0x00`…`0x20`, commence par `LWSC` → refus. C'est un sur-ensemble du test de `Lw3dLoader` pour tout jeu de caractères par défaut compatible ASCII.
-2. **OBJ** : dans l'entrée principale, chaque occurrence du mot `mtllib` (bornée par des non-mots), puis chaque mot jusqu'à la fin de ligne → `escapes(base, prefix, mot.replace("%","%25").replace("#","%23"))`. Un mot est une suite de `!`…`~` ou `0x80`…`0xFF` ; la ligne se termine à `\n` ou `\r`.
-   - Pourquoi chaque mot suffit, même si le chargeur essaie aussi la chaîne entière (qui contient des espaces) : `URL` ne reconnaît un schéma que si tous les caractères avant `:` sont valides. Une chaîne de plusieurs mots ne sort donc que si son premier mot sort aussi.
-   - Le mot-clé est cherché partout, pas seulement en début de ligne. C'est un sur-ensemble du chargeur.
-3. **MTL** : même règle avec `map_Kd`, sur **toutes** les entrées du zip. Le MTL effectivement lu est forcément une entrée du zip, puisque la règle 2 a confiné `mtllib`.
-4. **3DS** : pour chaque position de l'entrée principale qui contient les octets `00 A3` (identifiant 0xA300, petit-boutiste), lire la chaîne qui commence 6 octets plus loin, jusqu'au `\0`, en ISO-8859-1 → `escapes(…replace %, #…)`. C'est un sur-ensemble des chaînes que le chargeur lit comme `MATERIAL_MAPNAME`.
-5. **DAE** : dans la passe SAX de la barrière DOCTYPE (`xml-hardening.md` §4.1), même parseur et même décodage que `DAELoader`. Remettre un tampon à zéro à chaque `startElement`. À chaque `endElement` de nom qualifié `init_from`, tester `escapes(base, prefix, tampon.trim().replace("#","%23"))`, quel que soit le parent. Si le parse échoue, on garde la décision sur ce qui a été vu : `DAELoader` s'arrête au même endroit.
+Rules, union of the four loaders, applied whatever the entry's name:
+1. **LWS**: if the main entry, after bytes `0x00`…`0x20`, starts with `LWSC` → reject. This is a superset of `Lw3dLoader`'s test for any ASCII-compatible default charset.
+2. **OBJ**: in the main entry, each occurrence of the word `mtllib` (bounded by non-word characters), then each word up to the end of the line → `escapes(base, prefix, word.replace("%","%25").replace("#","%23"))`. A word is a sequence of `!`…`~` or `0x80`…`0xFF`; the line ends at `\n` or `\r`.
+   - Why checking each word is enough, even though the loader also tries the whole string (which contains spaces): `URL` only recognizes a scheme if all characters before `:` are valid. A multi-word string therefore only escapes if its first word escapes too.
+   - The keyword is searched for everywhere, not only at the start of a line. It is a superset of the loader.
+3. **MTL**: same rule with `map_Kd`, on **all** entries of the zip. The MTL actually read is necessarily an entry of the zip, since rule 2 confined `mtllib`.
+4. **3DS**: for each position of the main entry that contains the bytes `00 A3` (identifier 0xA300, little-endian), read the string starting 6 bytes further, up to `\0`, in ISO-8859-1 → `escapes(…replace %, #…)`. This is a superset of the strings the loader reads as `MATERIAL_MAPNAME`.
+5. **DAE**: in the SAX pass of the DOCTYPE barrier (`xml-hardening.md` §4.1), same parser and same decoding as `DAELoader`. Reset a buffer on each `startElement`. On each `endElement` with qualified name `init_from`, test `escapes(base, prefix, buffer.trim().replace("#","%23"))`, whatever the parent. If the parse fails, keep the decision based on what was seen: `DAELoader` stops at the same place.
 
-Propriétés :
-- **Insensible à l'ordre des chargeurs** et au format réel : on applique toutes les règles à tout modèle. Un polyglotte OBJ/DAE est couvert, et un OBJ qui fait sa requête puis échoue aussi.
-- **Même interprétation que les chargeurs** : on n'analyse pas les URL soi-même. On demande à `java.net.URL`, dans la JVM du récepteur, avec les gestionnaires du récepteur, ce que le chargeur obtiendrait. Les variantes `HTTP:`, ` http:`, `url:`, `jar:` imbriqué et les schémas propres à une version du JDK sont donc couverts sans liste.
-- **Faux positifs** : uniquement une valeur à schéma connu dans une position de référence. Dans le catalogue, aucun (§3). Sur 50 binaires aléatoires de 1 Mo, aucun : il faudrait `00 A3`, puis 4 octets, puis un schéma valide suivi de `:` (mesuré).
+Properties:
+- **Insensitive to the order of loaders** and to the actual format: all rules are applied to every model. An OBJ/DAE polyglot is covered, and so is an OBJ that makes its request then fails.
+- **Same interpretation as the loaders**: URLs are not parsed by hand. `java.net.URL` is asked, in the receiver's JVM, with the receiver's handlers, what the loader would get. The variants `HTTP:`, ` http:`, `url:`, nested `jar:` and schemes specific to a JDK version are therefore covered without a list.
+- **False positives**: only a value with a known scheme in a reference position. In the catalog, none (§3). On 50 random 1 MB binaries, none: it would take `00 A3`, then 4 bytes, then a valid scheme followed by `:` (measured).
 
-### 4.2 Écartées
+### 4.2 Rejected
 
-| Option | Pourquoi non |
+| Option | Why not |
 |---|---|
-| **Base à gestionnaire maison** (`new URL(null, "…", handler)`) | Les références relatives héritent du gestionnaire. Une référence avec un autre schéma prend le gestionnaire standard (`URL.java:742-768`). Or ce sont justement les seules qui sortent d'une base `jar:`. Le LWS n'est pas couvert non plus (`FileInputStream`). |
-| **`URL.setURLStreamHandlerFactory`** | Ne s'appelle qu'une fois par JVM (`Error("factory already defined")`, l. 1389-1392). Les gestionnaires déjà en cache sont prioritaires (l. 1596-1598 en 21, l. 1156-1158 en 8). `file` et `jrt` ne sont **jamais** remplaçables (l. 1563-1568). La garde serait globale (mises à jour, aide) et ne couvrirait pas le LWS. |
-| **`SecurityManager`** filtrant `checkConnect`/`checkRead` quand un chargeur est dans la pile | Exact et indépendant du format, LWS compris. Mais l'API est dépréciée pour suppression (Java 17). Depuis Java 18, `System.setSecurityManager` lève une exception sans `-Djava.security.manager=allow` au lancement, que le plugin ne contrôle pas. Elle est désactivée définitivement depuis Java 24. Elle impose aussi un coût sur toute la JVM. Les runtimes de 7.6.1 (8, 11, 15) l'acceptent aujourd'hui, mais ce serait une impasse. |
-| **`ProxySelector.setDefault`** | Global, ne voit que les connexions réseau (`http`, `ftp`), ni `file:` local, ni l'UNC (faite par l'OS). |
-| **Réécrire le modèle** (supprimer ou neutraliser les références) | Il faut analyser exactement autant que pour le contrôle, puis écrire un fichier. Le digest change : il ne correspond plus à l'original chez l'hôte. Passer par `OBJWriter` exige de charger le modèle, donc de déclencher les requêtes. |
+| **Base with a custom handler** (`new URL(null, "…", handler)`) | Relative references inherit the handler. A reference with another scheme gets the standard handler (`URL.java:742-768`). Yet those are precisely the only ones that escape a `jar:` base. LWS is not covered either (`FileInputStream`). |
+| **`URL.setURLStreamHandlerFactory`** | Can only be called once per JVM (`Error("factory already defined")`, l. 1389-1392). Already cached handlers take precedence (l. 1596-1598 in 21, l. 1156-1158 in 8). `file` and `jrt` can **never** be replaced (l. 1563-1568). The guard would be global (updates, help) and would not cover LWS. |
+| **`SecurityManager`** filtering `checkConnect`/`checkRead` when a loader is on the stack | Exact and format-independent, LWS included. But the API is deprecated for removal (Java 17). Since Java 18, `System.setSecurityManager` throws without `-Djava.security.manager=allow` at launch, which the plugin does not control. It has been permanently disabled since Java 24. It also imposes a cost on the whole JVM. The runtimes of 7.6.1 (8, 11, 15) accept it today, but it would be a dead end. |
+| **`ProxySelector.setDefault`** | Global, only sees network connections (`http`, `ftp`), neither local `file:` nor UNC (done by the OS). |
+| **Rewriting the model** (removing or neutralizing the references) | It requires exactly as much analysis as the check, then writing a file. The digest changes: it no longer matches the original on the host. Going through `OBJWriter` requires loading the model, hence triggering the requests. |
 
-### 4.3 Mesures du prototype (JDK seul)
+### 4.3 Prototype measurements (JDK alone)
 
-Prototype des règles 1 à 5 (≈ 80 lignes, recherche par octets pour `mtllib`/`map_Kd`), sous 17.0.9 et 21.0.1 :
-- **refusés** :
-  - `mtllib http://…` ;
-  - `mtllib a.mtl<TAB>url:file:/etc/passwd` ;
-  - une ligne `mtllib jar:http://…` cachée dans un `.dae` ;
-  - `map_Kd -bm 1 file://evil/share/x.png` dans un MTL ;
-  - `init_from` `file:///etc/passwd`, `\n  HTTP://evil/a.png `, et `https://…` dans un document mal formé ;
-  - un 3DS avec `MATERIAL_MAPNAME` `http://…` ;
-  - un `  LWSC` ;
-- **acceptés** :
-  - `mtllib My Mat.mtl`, `mtllib C:\tex\m.mtl`, `mtllib ../../../etc/passwd` (reste dans le zip) ;
-  - `map_Kd -bm 1 wood.jpg` ;
-  - un `.dae` avec `init_from` `./tex/a.png` et une URL hors référence ;
-  - `test.dae` des tests SH3D ;
-  - les 171 `.obj` du catalogue.
-- **coût** :
-  - 105 Mo d'OBJ du catalogue en 282 à 354 ms (le plus gros, 5,6 Mo : 14 à 18 ms) ;
-  - 7,3 Mo d'images passées comme MTL : 9 à 10 ms ;
-  - le même contrôle écrit avec `StreamTokenizer` était 17 fois plus lent (6 s), d'où la recherche par octets.
+Prototype of rules 1 to 5 (≈ 80 lines, byte search for `mtllib`/`map_Kd`), on 17.0.9 and 21.0.1:
+- **rejected**:
+  - `mtllib http://…`;
+  - `mtllib a.mtl<TAB>url:file:/etc/passwd`;
+  - a `mtllib jar:http://…` line hidden in a `.dae`;
+  - `map_Kd -bm 1 file://evil/share/x.png` in an MTL;
+  - `init_from` `file:///etc/passwd`, `\n  HTTP://evil/a.png `, and `https://…` in a malformed document;
+  - a 3DS with `MATERIAL_MAPNAME` `http://…`;
+  - a `  LWSC`;
+- **accepted**:
+  - `mtllib My Mat.mtl`, `mtllib C:\tex\m.mtl`, `mtllib ../../../etc/passwd` (stays in the zip);
+  - `map_Kd -bm 1 wood.jpg`;
+  - a `.dae` with `init_from` `./tex/a.png` and a URL outside a reference;
+  - `test.dae` from the SH3D tests;
+  - the 171 `.obj` files of the catalog.
+- **cost**:
+  - 105 MB of catalog OBJ in 282 to 354 ms (the largest, 5.6 MB: 14 to 18 ms);
+  - 7.3 MB of images passed as MTL: 9 to 10 ms;
+  - the same check written with `StreamTokenizer` was 17 times slower (6 s), hence the byte search.
 
-## 5. Recommandation
+## 5. Recommendation
 
-1. **Réception d'un contenu de modèle** (en session, à l'arrivée d'un invité, chez l'hôte pour un modèle venu d'un invité) : écrire les entrées reçues dans un zip temporaire neuf (`ZipOutputStream`, noms relatifs, doublons refusés). Une entrée seule y va aussi. Puis, sur ces mêmes octets et avant `new TemporaryURLContent(base)` :
-   - barrière DOCTYPE et règle 5 dans une seule passe SAX ;
-   - règles 1 à 4.
+1. **Reception of a model content** (in session, at a guest's arrival, on the host for a model coming from a guest): write the received entries into a new temporary zip (`ZipOutputStream`, relative names, duplicates rejected). A single entry goes there too. Then, on those same bytes and before `new TemporaryURLContent(base)`:
+   - DOCTYPE barrier and rule 5 in a single SAX pass;
+   - rules 1 to 4.
 
-   Refus = asset invalide.
-2. **Une seule fonction**, sans dépendance à SH3D, testée par une table de cas comme au §4.3. Les cas hostiles doivent être refusés ; un échantillon du catalogue et un `.dae` réel doivent être acceptés.
-3. **`com.eteks.sweethome3d.j3d.additionalLoaderClasses`** : si la propriété est posée, des chargeurs inconnus s'ajoutent à la liste. Refuser alors les modèles reçus, ou au moins le signaler au démarrage de la session (inféré : propriété rarissime).
-4. **Côté émetteur**, la même fonction peut prévenir l'utilisateur avant l'envoi : « ce modèle référence des fichiers hors de son archive ; les autres participants le refuseront ». Ce qu'on fait ensuite d'un asset refusé reste à trancher (§7).
-5. **Si l'on fait un jour ouvrir un `.sh3d` reçu par SH3D** (ticket 09) : les modèles y ont une base `jar:…sh3d!/N/…`, donc le même contrôle s'applique entrée par entrée. Préfixe = la `.sh3d` entière, ou `N/` pour coller exactement à l'unité de transfert.
+   Rejection = invalid asset.
+2. **A single function**, with no dependency on SH3D, tested with a table of cases as in §4.3. The hostile cases must be rejected; a sample of the catalog and a real `.dae` must be accepted.
+3. **`com.eteks.sweethome3d.j3d.additionalLoaderClasses`**: if the property is set, unknown loaders join the list. Then reject received models, or at least signal it when the session starts (inferred: very rare property).
+4. **On the sender side**, the same function can warn the user before sending: "this model references files outside its archive; the other participants will refuse it". What to do next with a refused asset remains to be decided (§7).
+5. **If a received `.sh3d` is ever opened by SH3D** (ticket 09): the models there have a `jar:…sh3d!/N/…` base, so the same check applies entry by entry. Prefix = the whole `.sh3d`, or `N/` to match the transfer unit exactly.
 
-## 6. Coût
+## 6. Cost
 
-- **Code** : environ 80 lignes (oracle, 4 analyses, en-tête LWS) plus la table de tests. La passe SAX est partagée avec la barrière DOCTYPE déjà prévue.
-- **Par modèle reçu** :
-  - une lecture des octets du fichier principal (≈ 3 ms/Mo) ;
-  - une lecture de chaque autre entrée pour `map_Kd` (≈ 1,3 ms/Mo) ;
-  - une passe SAX qui échoue au premier octet pour tout ce qui n'est pas du XML ;
-  - l'écriture du zip, déjà nécessaire pour un modèle multi-parties.
+- **Code**: about 80 lines (oracle, 4 analyses, LWS header) plus the test table. The SAX pass is shared with the DOCTYPE barrier already planned.
+- **Per received model**:
+  - one read of the main file's bytes (≈ 3 ms/MB);
+  - one read of each other entry for `map_Kd` (≈ 1.3 ms/MB);
+  - a SAX pass that fails at the first byte for anything that is not XML;
+  - writing the zip, already needed for a multi-part model.
 
-  C'est négligeable devant le transfert et le chargement Java 3D (inféré).
-- **Fonctionnel** : un modèle importé depuis un zip avec une référence absolue (surtout un `init_from file:///…`) est refusé, au lieu d'être affiché sans sa texture.
+  This is negligible compared with the transfer and the Java 3D loading (inferred).
+- **Functional**: a model imported from a zip with an absolute reference (especially an `init_from file:///…`) is rejected, instead of being displayed without its texture.
 
-## 7. Risques résiduels et questions ouvertes
+## 7. Residual risks and open questions
 
-- **Java 8 non exécuté** : le confinement par `jar/Handler` est lu dans `jdk8u` `master`, pas dans le 8u202 embarqué (inféré identique, code inchangé depuis longtemps). Java 11 et 15 n'ont été ni lus ni exécutés pour ce point.
-- **Rien n'a été exécuté avec SH3D ni Java 3D** : le comportement des chargeurs (requête avant échec, LWS en zip qui échoue, connexion vers l'hôte `Users`) est lu dans le code. À vérifier au premier prototype, avec un serveur local qui compte les requêtes.
-- **Corpus d'imports en zip** : la fréquence des `init_from` absolus dans les `.dae` réels n'a pas été relevée.
-- **Hors de ce ticket, non couverts** :
-  - décodeurs d'images (`ImageIO`) et bombes de décompression : dimensions d'image énormes, zip à fort taux de compression, OBJ de centaines de Mo. `sh3d-contents.md` §9 dit seulement « borner les tailles annoncées ». **Nouveau ticket proposé** : bornes de ressources sur les contenus reçus (octets, entrées, dimensions d'images, temps de chargement) ;
-  - **nouveau ticket proposé** : sort d'un asset refusé. Que voit le récepteur (meuble sans modèle, boîte, message) ? Que fait l'hôte d'une opération qui le référence (refus au sens du protocole) ? L'émetteur doit-il être prévenu avant l'envoi ?
-- **Évolution de SH3D** : une nouvelle version peut ajouter un chargeur ou une directive (`map_Ks`, `bump`…). Le contrôle est lié à 7.6.1 : le relire à chaque montée de version.
-- **Autres plugins** : un plugin qui enregistre un gestionnaire d'URL maison élargit l'ensemble des schémas qui sortent. L'oracle le voit, puisqu'il consulte la même JVM, à condition que l'enregistrement ait lieu avant le contrôle.
+- **Java 8 not executed**: confinement by `jar/Handler` is read in `jdk8u` `master`, not in the embedded 8u202 (inferred identical, code unchanged for a long time). Java 11 and 15 were neither read nor executed for this point.
+- **Nothing was executed with SH3D or Java 3D**: the behaviour of the loaders (request before failure, LWS inside a zip that fails, connection to host `Users`) is read in the code. To be checked in the first prototype, with a local server that counts requests.
+- **Corpus of zip imports**: the frequency of absolute `init_from` in real `.dae` files was not surveyed.
+- **Outside this ticket, not covered**:
+  - image decoders (`ImageIO`) and decompression bombs: huge image dimensions, zip with a high compression ratio, OBJ of hundreds of MB. `sh3d-contents.md` §9 only says "bound the announced sizes". **New ticket proposed**: resource bounds on received contents (bytes, entries, image dimensions, loading time);
+  - **new ticket proposed**: fate of a refused asset. What does the receiver see (piece of furniture without a model, box, message)? What does the host do with an operation that references it (refusal in the protocol's sense)? Should the sender be warned before sending?
+- **SH3D evolution**: a new version can add a loader or a directive (`map_Ks`, `bump`…). The check is tied to 7.6.1: re-read it at each version upgrade.
+- **Other plugins**: a plugin that registers a custom URL handler widens the set of schemes that escape. The oracle sees it, since it consults the same JVM, provided the registration happens before the check.

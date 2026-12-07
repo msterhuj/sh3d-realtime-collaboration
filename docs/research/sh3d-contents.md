@@ -1,301 +1,301 @@
-# Sweet Home 3D : lire, identifier, transmettre et recréer les contenus (assets)
+# Sweet Home 3D: reading, identifying, transmitting and recreating contents (assets)
 
-Recherche du 2026-12-05 pour le ticket `06-assets-en-session`. Sources primaires uniquement, en lecture seule :
-- l'archive officielle `SweetHome3D-7.6.1-src.zip`. Les chemins `src/...` sont relatifs à `SweetHome3D-7.6.1-src/`, sous `src/com/eteks/sweethome3d/` sauf mention contraire ;
-- pour la stabilité des signatures : les mêmes fichiers extraits des archives officielles `SweetHome3D-5.3-src.zip` (2016) et `SweetHome3D-6.4-src.zip` (SourceForge, `SweetHome3D-source/`).
+Research of 2026-12-05 for ticket `06-contents-in-session`. Primary sources only, read-only:
+- the official archive `SweetHome3D-7.6.1-src.zip`. The `src/...` paths are relative to `SweetHome3D-7.6.1-src/`, under `src/com/eteks/sweethome3d/` unless stated otherwise;
+- for signature stability: the same files extracted from the official archives `SweetHome3D-5.3-src.zip` (2016) and `SweetHome3D-6.4-src.zip` (SourceForge, `SweetHome3D-source/`).
 
-Ce document complète `sh3d-plugin-api.md` §6 et ne répète pas ce qui y est établi. « déduit » = conclusion tirée de la lecture du code, non testée.
+This document complements `sh3d-plugin-api.md` §6 and does not repeat what is established there. "deduced" = conclusion drawn from reading the code, not tested.
 
-## Résumé
+## Summary
 
-1. **Tous les contenus réellement présents dans un modèle sont des `URLContent`.** Il en existe 6 classes dans 7.6.1 :
-   - `URLContent`, `TemporaryURLContent`, `ResourceURLContent` et `SimpleURLContent` (package `tools`, API garantie) ;
-   - `HomeURLContent` (`io`, package-private) ;
+1. **All contents actually present in a model are `URLContent`s.** There are 6 such classes in 7.6.1:
+   - `URLContent`, `TemporaryURLContent`, `ResourceURLContent` and `SimpleURLContent` (package `tools`, guaranteed API);
+   - `HomeURLContent` (`io`, package-private);
    - `FileUserPreferences.PreferencesURLContent` (`io`, `private static`).
 
-   Aucune autre implémentation de `Content` n'existe dans les sources (recherche de `implements Content`, `extends *URLContent` et `new Content()`).
-2. **L'unité d'octets d'un contenu n'est pas toujours un seul flux.** `DefaultHomeOutputStream.writeHome` applique 4 règles :
-   - (a) `ResourceURLContent` multi-parties dans un jar : toutes les entrées du **dossier** de l'entrée ;
-   - (b) `HomeURLContent` dont l'entrée contient un `/` : toutes les entrées du **premier segment** (`N/`) ;
-   - (c) toute autre `URLContent` `jar:` qui n'est pas une `SimpleURLContent` (cas de `TemporaryURLContent`, `PreferencesURLContent`, `URLContent`) : **toutes les entrées du zip** ;
-   - (d) sinon, `openStream()` seul.
+   No other implementation of `Content` exists in the sources (search for `implements Content`, `extends *URLContent` and `new Content()`).
+2. **A content's byte unit is not always a single stream.** `DefaultHomeOutputStream.writeHome` applies 4 rules:
+   - (a) multi-part `ResourceURLContent` in a jar: all the entries of the entry's **folder**;
+   - (b) `HomeURLContent` whose entry contains a `/`: all the entries of the **first segment** (`N/`);
+   - (c) any other `jar:` `URLContent` that is not a `SimpleURLContent` (the case of `TemporaryURLContent`, `PreferencesURLContent`, `URLContent`): **all the entries of the zip**;
+   - (d) otherwise, `openStream()` alone.
 
-   Un plugin qui veut les mêmes octets doit appliquer les mêmes règles.
-3. **Le digest SHA-1 de SH3D est invariant d'une machine à l'autre et d'une représentation à l'autre** (déduit, avec une forte présomption) :
-   - il porte uniquement sur les **octets concaténés** des entrées « significatives », triées par nom ;
-   - il exclut `LICENSE.TXT` et n'inclut ni les noms ni les longueurs ;
-   - le même modèle donne le même digest qu'il soit un `ResourceURLContent` de catalogue, une `TemporaryURLContent` importée, ou un `HomeURLContent` relu d'un `.sh3d`.
+   A plugin that wants the same bytes must apply the same rules.
+3. **SH3D's SHA-1 digest is invariant from one machine to another and from one representation to another** (deduced, with strong presumption):
+   - it covers only the **concatenated bytes** of the "significant" entries, sorted by name;
+   - it excludes `LICENSE.TXT` and includes neither names nor lengths;
+   - the same model gives the same digest whether it is a catalogue `ResourceURLContent`, an imported `TemporaryURLContent`, or a `HomeURLContent` read back from a `.sh3d`.
 
-   Preuve indirecte : à chaque ouverture, `HomeContentContext.lookupContent` compare le digest recalculé sur le `HomeURLContent` à celui écrit dans l'entrée `ContentDigests`, qui avait été calculé sur la représentation d'origine. S'ils différaient, tout fichier serait déclaré endommagé.
-4. **Le digest est accessible** par `ContentDigestManager.getInstance().getContentDigest(content)` (public, mais dans `io`, non garanti). On peut aussi le recalculer avec les seules classes de `tools`. La seule difficulté est de reconnaître `HomeURLContent`, package-private : il faut tester le nom de classe (déduit).
-5. **Recréer un contenu chez un autre participant** (déduit) :
-   - écrire les octets dans un fichier temporaire (contenu simple) ou dans un zip temporaire qui contient **uniquement** les entrées du contenu, avec des noms relatifs ;
-   - puis construire `new TemporaryURLContent(url)`, ou `new TemporaryURLContent(new URL("jar:" + zipUrl + "!/" + entrée))` pour un zip.
+   Indirect proof: on every open, `HomeContentContext.lookupContent` compares the digest recomputed on the `HomeURLContent` with the one written in the `ContentDigests` entry, which had been computed on the original representation. If they differed, every file would be declared damaged.
+4. **The digest is accessible** through `ContentDigestManager.getInstance().getContentDigest(content)` (public, but in `io`, not guaranteed). It can also be recomputed with the `tools` classes alone. The only difficulty is recognising `HomeURLContent`, which is package-private: the class name must be tested (deduced).
+5. **Recreating a content at another participant's** (deduced):
+   - write the bytes into a temporary file (simple content) or into a temporary zip containing **only** the content's entries, with relative names;
+   - then build `new TemporaryURLContent(url)`, or `new TemporaryURLContent(new URL("jar:" + zipUrl + "!/" + entry))` for a zip.
 
-   C'est exactement ce que fait l'assistant d'import (`swing/ImportedFurnitureWizardStepsPanel.copyToTemporaryOBJContent`). SH3D l'affiche, puis l'embarque à l'enregistrement, aussi bien en `INCLUDE_ALL_CONTENT` qu'en `INCLUDE_TEMPORARY_CONTENT`. Le digest du contenu recréé est égal à celui de l'original (déduit du point 3).
-6. **L'application enregistre toujours en `INCLUDE_ALL_CONTENT`** (`SweetHome3D.getHomeRecorder` : `new HomeFileRecorder(0, false, prefs, false, true, true)`). **Tout** est donc embarqué dans le `.sh3d`, y compris les `ResourceURLContent` du catalogue par défaut. Rien n'est seulement référencé. La copie locale d'un invité est donc autonome dès qu'il l'enregistre avec SH3D.
-7. **Les contenus du catalogue par défaut existent sur chaque installation 7.6.1.** Ce sont des `ResourceURLContent` vers `Furniture.jar` ou `Textures.jar`, mais leur URL contient le chemin d'installation, qui varie. Pour éviter de transférer leurs octets, il faut envoyer `catalogId` + digest, puis chercher localement la pièce ou la texture de même id et vérifier son digest (déduit). C'est le mécanisme de `HomeContentContext.findUserPreferencesContent`, qui compare par digest.
-8. **Une maison entière peut être écrite dans un flux et relue depuis un flux** avec `DefaultHomeOutputStream` et `DefaultHomeInputStream` (`io`, publics) :
-   - la relecture **recopie tout le flux dans un fichier temporaire**, puis crée des `HomeURLContent` qui pointent dedans ;
-   - elle lit le flux **jusqu'à EOF**, car `CopiedInputStream.close` recopie le reste. Sur un socket, il faut donc fournir un flux borné (tramage par longueur) (déduit).
-9. **Il n'existe aucun accès garanti au `HomeRecorder` de l'application** : `Plugin` n'expose pas `HomeApplication`, et `HomeController` n'a pas de getter `application`. `HomeFileRecorder` ne travaille qu'avec des noms de fichiers ou des URL. En revanche, `HomeController.open(String)` (`viewcontroller`, garanti) lit avec le recorder de l'application, qui accepte une URL (`acceptUrl = true`).
-10. **Stabilité** : entre 6.4 et 7.6.1, les fichiers concernés sont identiques au code près, sauf 6 lignes de robustesse dans `DefaultHomeInputStream` et un `isSignificant` ajouté dans un cas réservé au développement dans `ContentDigestManager`. Entre 5.3 et 7.6.1, les changements sont **uniquement additifs** pour les signatures publiques, et la sémantique du digest est déjà la même en 5.3.
-11. **Fichiers temporaires** : `OperatingSystem.createTemporaryFile` (`tools`, garanti) crée le fichier dans le dossier temporaire de session de SH3D et l'appelle avec `deleteOnExit`. Les dossiers de session âgés de plus de 7 jours sont purgés par les lancements suivants. Un contenu référencé par le modèle ou par la pile d'undo ne doit pas être supprimé pendant la session (déduit).
+   This is exactly what the import wizard does (`swing/ImportedFurnitureWizardStepsPanel.copyToTemporaryOBJContent`). SH3D displays it, then embeds it on save, in `INCLUDE_ALL_CONTENT` as well as in `INCLUDE_TEMPORARY_CONTENT`. The digest of the recreated content equals that of the original (deduced from point 3).
+6. **The application always saves with `INCLUDE_ALL_CONTENT`** (`SweetHome3D.getHomeRecorder`: `new HomeFileRecorder(0, false, prefs, false, true, true)`). **Everything** is therefore embedded in the `.sh3d`, including the default catalogue's `ResourceURLContent`s. Nothing is only referenced. A guest's local copy is therefore self-contained as soon as they save it with SH3D.
+7. **The default catalogue's contents exist on every 7.6.1 installation.** They are `ResourceURLContent`s pointing to `Furniture.jar` or `Textures.jar`, but their URL contains the installation path, which varies. To avoid transferring their bytes, send `catalogId` + digest, then look locally for the piece or texture with the same id and check its digest (deduced). This is the mechanism of `HomeContentContext.findUserPreferencesContent`, which compares by digest.
+8. **A whole home can be written to a stream and read back from a stream** with `DefaultHomeOutputStream` and `DefaultHomeInputStream` (`io`, public):
+   - reading **copies the whole stream into a temporary file**, then creates `HomeURLContent`s pointing into it;
+   - it reads the stream **until EOF**, since `CopiedInputStream.close` copies the rest. On a socket, a bounded stream (length framing) must therefore be supplied (deduced).
+9. **There is no guaranteed access to the application's `HomeRecorder`**: `Plugin` does not expose `HomeApplication`, and `HomeController` has no `application` getter. `HomeFileRecorder` works only with file names or URLs. On the other hand, `HomeController.open(String)` (`viewcontroller`, guaranteed) reads with the application's recorder, which accepts a URL (`acceptUrl = true`).
+10. **Stability**: between 6.4 and 7.6.1, the files concerned are identical code-wise, except for 6 robustness lines in `DefaultHomeInputStream` and an `isSignificant` added in a development-only case in `ContentDigestManager`. Between 5.3 and 7.6.1, the changes are **purely additive** for public signatures, and the digest semantics are already the same in 5.3.
+11. **Temporary files**: `OperatingSystem.createTemporaryFile` (`tools`, guaranteed) creates the file in SH3D's session temporary folder and calls it with `deleteOnExit`. Session folders older than 7 days are purged by subsequent launches. A content referenced by the model or by the undo stack must not be deleted during the session (deduced).
 
 ---
 
-## 1. Où des `Content` apparaissent dans le modèle
+## 1. Where `Content`s appear in the model
 
-Champs de type `Content` ou porteurs de `Content` (`grep` des champs de `model/*.java`, hors catalogue) :
+Fields of type `Content` or carrying `Content`s (`grep` of the fields of `model/*.java`, excluding the catalogue):
 
-| Porteur | Champ | Origine typique → classe |
+| Holder | Field | Typical origin → class |
 |---|---|---|
-| `HomePieceOfFurniture` | `icon`, `planIcon`, `model` | catalogue par défaut → `ResourceURLContent` ; import → `TemporaryURLContent` ; « Mes meubles » → `PreferencesURLContent` ; fichier relu → `HomeURLContent` |
-| `HomeTexture` (murs G/D, sol et plafond de `Room`, `Baseboard`, `HomeEnvironment` sol/ciel, `HomePieceOfFurniture.texture`, `HomeMaterial.texture`) | `image` | catalogue de textures → `ResourceURLContent` ; import → `TemporaryURLContent` ; texture extraite d'un modèle → `SimpleURLContent` ; relu → `HomeURLContent` |
+| `HomePieceOfFurniture` | `icon`, `planIcon`, `model` | default catalogue → `ResourceURLContent`; import → `TemporaryURLContent`; "My furniture" → `PreferencesURLContent`; file read back → `HomeURLContent` |
+| `HomeTexture` (left/right walls, `Room` floor and ceiling, `Baseboard`, `HomeEnvironment` ground/sky, `HomePieceOfFurniture.texture`, `HomeMaterial.texture`) | `image` | textures catalogue → `ResourceURLContent`; import → `TemporaryURLContent`; texture extracted from a model → `SimpleURLContent`; read back → `HomeURLContent` |
 | `BackgroundImage` (`Home`, `Level`) | `image` | import → `TemporaryURLContent` (`swing/BackgroundImageWizardStepsPanel`) |
-| `HomeObject` (7.2) | propriétés `Content` (`setProperty(String,Object)`) | dialogue des propriétés additionnelles → `TemporaryURLContent` (`swing/HomeFurniturePanel`, ligne ~1646) ; plugin |
-| `Home.groundTexture` | `HomeTexture` (champ conservé pour la rétrocompatibilité) | — |
+| `HomeObject` (7.2) | `Content` properties (`setProperty(String,Object)`) | additional properties dialog → `TemporaryURLContent` (`swing/HomeFurniturePanel`, line ~1646); plugin |
+| `Home.groundTexture` | `HomeTexture` (field kept for backward compatibility) | — |
 
-Lieux de création des contenus (`grep "new TemporaryURLContent|copyToTemporaryURLContent|new SimpleURLContent|new ResourceURLContent"`) :
+Places where contents are created (`grep "new TemporaryURLContent|copyToTemporaryURLContent|new SimpleURLContent|new ResourceURLContent"`):
 
-- **Modèle importé, fichier unique** (OBJ+MTL sur disque, 3DS, DAE…) : chargé, puis réécrit en OBJ dans un zip temporaire `import*.zip` avec ses MTL et textures (`OBJWriter.writeNodeInZIPFile`). Résultat : `TemporaryURLContent("jar:<import.zip>!/<nom>.obj")` (`ImportedFurnitureWizardStepsPanel.updateController` → `copyToTemporaryOBJContent`).
-- **Modèle importé depuis un zip** : le zip de l'utilisateur est copié tel quel (`copyToTemporaryURLContent`). Le contenu devient `TemporaryURLContent("jar:<copie>!/<première entrée chargeable>")`. **Tout** le zip, y compris des fichiers étrangers au modèle, fait alors partie du contenu (même méthode, boucle `zipIn.getNextEntry`).
-- **Icône d'un meuble importé** : PNG généré dans `icon*.png` → `TemporaryURLContent` (`swing/ModelPreviewComponent.getIcon`). L'import ne crée **pas** de `planIcon` (`ImportedFurnitureWizardController`, l. 197-203).
-- **Texture issue d'un modèle**, quand on modifie ses matériaux : `new SimpleURLContent(textureImageUrl)`, où l'URL pointe vers une entrée du zip du modèle (`j3d/ModelManager.getMaterials`, l. ~1579). Elle est enveloppée dans `new HomeTexture(new CatalogTexture(null, nom, image, -1, -1, creator))`.
-- **Catalogue par défaut** : `ResourceURLContent(DefaultFurnitureCatalog.class, "/com/eteks/sweethome3d/io/resources/…", multiPartModel)`. Le constructeur prend `multiPartModel#N=true` pour les modèles rangés dans un dossier (`io/DefaultFurnitureCatalog.getContent`). Pour une bibliothèque `.sh3f` : `ResourceURLContent(new URL("jar:" + sh3f + "!" + fichier), multiPart)`, où la `.sh3f` est copiée en fichier temporaire si elle est modifiable (`readPluginFurnitureCatalog`). Même schéma pour les textures (`DefaultTexturesCatalog.getContent`, jamais multi-parties).
-- **« Mes meubles » et textures importées gardées dans le catalogue** : copiées dans le dossier des préférences → `PreferencesURLContent`. Pour un `jar:`, c'est **le zip entier** qui est copié (`io/FileUserPreferences.putContent`).
-- **Fichier `.sh3d` relu** : `HomeURLContent("jar:<copie temporaire du .sh3d>!/N[/…]")` (`io/HomeContentContext.lookupContent`).
-- **Contenus de réparation** : si une entrée est endommagée, `HomeController` la remplace par `REPAIRED_IMAGE_CONTENT`, `REPAIRED_ICON_CONTENT` ou `REPAIRED_MODEL_CONTENT`, des `ResourceURLContent` internes.
+- **Imported model, single file** (OBJ+MTL on disk, 3DS, DAE…): loaded, then rewritten as OBJ into a temporary zip `import*.zip` with its MTL and textures (`OBJWriter.writeNodeInZIPFile`). Result: `TemporaryURLContent("jar:<import.zip>!/<name>.obj")` (`ImportedFurnitureWizardStepsPanel.updateController` → `copyToTemporaryOBJContent`).
+- **Model imported from a zip**: the user's zip is copied as is (`copyToTemporaryURLContent`). The content becomes `TemporaryURLContent("jar:<copy>!/<first loadable entry>")`. The **whole** zip, including files unrelated to the model, then becomes part of the content (same method, `zipIn.getNextEntry` loop).
+- **Icon of an imported piece of furniture**: PNG generated in `icon*.png` → `TemporaryURLContent` (`swing/ModelPreviewComponent.getIcon`). Import does **not** create a `planIcon` (`ImportedFurnitureWizardController`, l. 197-203).
+- **Texture coming from a model**, when its materials are modified: `new SimpleURLContent(textureImageUrl)`, where the URL points to an entry of the model's zip (`j3d/ModelManager.getMaterials`, l. ~1579). It is wrapped in `new HomeTexture(new CatalogTexture(null, name, image, -1, -1, creator))`.
+- **Default catalogue**: `ResourceURLContent(DefaultFurnitureCatalog.class, "/com/eteks/sweethome3d/io/resources/…", multiPartModel)`. The constructor takes `multiPartModel#N=true` for models stored in a folder (`io/DefaultFurnitureCatalog.getContent`). For a `.sh3f` library: `ResourceURLContent(new URL("jar:" + sh3f + "!" + file), multiPart)`, where the `.sh3f` is copied to a temporary file if it is modifiable (`readPluginFurnitureCatalog`). Same pattern for textures (`DefaultTexturesCatalog.getContent`, never multi-part).
+- **"My furniture" and imported textures kept in the catalogue**: copied into the preferences folder → `PreferencesURLContent`. For a `jar:`, **the whole zip** is copied (`io/FileUserPreferences.putContent`).
+- **`.sh3d` file read back**: `HomeURLContent("jar:<temporary copy of the .sh3d>!/N[/…]")` (`io/HomeContentContext.lookupContent`).
+- **Repair contents**: if an entry is damaged, `HomeController` replaces it with `REPAIRED_IMAGE_CONTENT`, `REPAIRED_ICON_CONTENT` or `REPAIRED_MODEL_CONTENT`, internal `ResourceURLContent`s.
 
-## 2. Les classes de `Content` et leur traitement
+## 2. The `Content` classes and how they are handled
 
-| Classe | Package, visibilité | Unité d'octets à l'enregistrement (`DefaultHomeOutputStream.writeHome`) | Nom d'entrée dans le `.sh3d` (`HomeContentObjectsTracker.replaceObject`) | Embarquée en `INCLUDE_TEMPORARY_CONTENT` ? |
+| Class | Package, visibility | Byte unit on save (`DefaultHomeOutputStream.writeHome`) | Entry name in the `.sh3d` (`HomeContentObjectsTracker.replaceObject`) | Embedded with `INCLUDE_TEMPORARY_CONTENT`? |
 |---|---|---|---|---|
-| `TemporaryURLContent`, non `jar:` | `tools`, public | le flux (`writeZipEntry`) | `N` | oui |
-| `TemporaryURLContent`, `jar:` | idem | **toutes** les entrées du zip (`writeZipEntries`) | `N/<nom d'entrée complet>` | oui |
-| `URLContent` / `PreferencesURLContent`, `jar:` | `tools` public / `io` privé | **toutes** les entrées du zip | `N/<nom d'entrée>` | **non** (URL brute dans `Home.xml`) |
-| `URLContent` / `PreferencesURLContent`, autre | idem | le flux | `N` | non |
-| `ResourceURLContent`, multi-parties, `jar:`, entrée dans un dossier | `tools`, public | entrées commençant par le dossier de l'entrée, **sous-dossiers compris** (`writeResourceZipEntries`) | `N/<nom de fichier>` | non |
-| `ResourceURLContent`, autre | idem | le flux | `N` | non |
-| `SimpleURLContent` (5.2) | `tools`, public | le flux, **même si `jar:`** | `N` | oui |
-| `HomeURLContent`, entrée `N/…` | `io`, package-private | entrées commençant par le **premier** segment `N/` (`writeHomeZipEntries`) | `N'/<reste>` | oui |
-| `HomeURLContent`, entrée `N` | idem | le flux | `N'` | oui |
+| `TemporaryURLContent`, not `jar:` | `tools`, public | the stream (`writeZipEntry`) | `N` | yes |
+| `TemporaryURLContent`, `jar:` | same | **all** the zip's entries (`writeZipEntries`) | `N/<full entry name>` | yes |
+| `URLContent` / `PreferencesURLContent`, `jar:` | `tools` public / `io` private | **all** the zip's entries | `N/<entry name>` | **no** (raw URL in `Home.xml`) |
+| `URLContent` / `PreferencesURLContent`, other | same | the stream | `N` | no |
+| `ResourceURLContent`, multi-part, `jar:`, entry in a folder | `tools`, public | entries starting with the entry's folder, **subfolders included** (`writeResourceZipEntries`) | `N/<file name>` | no |
+| `ResourceURLContent`, other | same | the stream | `N` | no |
+| `SimpleURLContent` (5.2) | `tools`, public | the stream, **even if `jar:`** | `N` | yes |
+| `HomeURLContent`, entry `N/…` | `io`, package-private | entries starting with the **first** segment `N/` (`writeHomeZipEntries`) | `N'/<rest>` | yes |
+| `HomeURLContent`, entry `N` | same | the stream | `N'` | yes |
 
-Remarques tirées du même code :
-- La condition d'inclusion est : `TemporaryURLContent || HomeURLContent || SimpleURLContent || (INCLUDE_ALL_CONTENT && Content)`. En mode `INCLUDE_ALL_CONTENT`, même une implémentation de `Content` étrangère à SH3D est embarquée, comme un seul flux.
-- Un contenu non embarqué est écrit dans `Home.xml` par `HomeXMLExporter.getExportedContentName` sous la forme de son URL brute : `jar:` + `getFile()`, ou `toString()`. Dans l'entrée `Home`, il est sérialisé tel quel.
-- **Déduplication** : avant d'attribuer un nouvel index, `replaceObject` cherche un contenu déjà vu dont `ContentDigestManager.equals` est vrai. Si c'est le cas, il réutilise le même nom d'entrée. Deux `Content` aux octets identiques ne sont donc écrits qu'une fois.
-- Dans l'entrée `Home` sérialisée, chaque contenu embarqué est remplacé par `new URLContent("jar:file:temp!/" + nom)` (`HomeObjectOutputStream.replaceObject`). À la lecture, `HomeObjectInputStream.resolveObject` reconnaît ce préfixe et appelle `HomeContentContext.lookupContent(nom)`.
-- `HomeXMLHandler.parseContent` essaie d'abord `new URL(valeur)`, qui donne un `URLContent` pour une URL absolue. Sinon il appelle `lookupContent`. Sans contexte, il cherche une ressource de catalogue de même `catalogId`.
+Notes drawn from the same code:
+- The inclusion condition is: `TemporaryURLContent || HomeURLContent || SimpleURLContent || (INCLUDE_ALL_CONTENT && Content)`. In `INCLUDE_ALL_CONTENT` mode, even a `Content` implementation foreign to SH3D is embedded, as a single stream.
+- A non-embedded content is written into `Home.xml` by `HomeXMLExporter.getExportedContentName` as its raw URL: `jar:` + `getFile()`, or `toString()`. In the `Home` entry, it is serialised as is.
+- **Deduplication**: before assigning a new index, `replaceObject` looks for an already-seen content for which `ContentDigestManager.equals` is true. If so, it reuses the same entry name. Two `Content`s with identical bytes are therefore written only once.
+- In the serialised `Home` entry, each embedded content is replaced by `new URLContent("jar:file:temp!/" + name)` (`HomeObjectOutputStream.replaceObject`). On read, `HomeObjectInputStream.resolveObject` recognises this prefix and calls `HomeContentContext.lookupContent(name)`.
+- `HomeXMLHandler.parseContent` first tries `new URL(value)`, which gives a `URLContent` for an absolute URL. Otherwise it calls `lookupContent`. Without a context, it looks for a catalogue resource with the same `catalogId`.
 
-## 3. Lire les octets d'un contenu (plugin)
+## 3. Reading a content's bytes (plugin)
 
-`Content` n'offre que `openStream()`. Les autres informations viennent de `URLContent` (`tools`, garanti) : `getURL()`, `isJAREntry()`, `getJAREntryURL()`, `getJAREntryName()`, `getSize()`. `ResourceURLContent.isMultiPartResource()` complète.
+`Content` offers only `openStream()`. The other information comes from `URLContent` (`tools`, guaranteed): `getURL()`, `isJAREntry()`, `getJAREntryURL()`, `getJAREntryName()`, `getSize()`. `ResourceURLContent.isMultiPartResource()` completes it.
 
-Algorithme qui reproduit l'unité d'octets de SH3D (déduit des règles du §2, sans recourir à `io`) :
+Algorithm that reproduces SH3D's byte unit (deduced from the rules of §2, without resorting to `io`):
 
 ```
 if !(c instanceof URLContent) || !u.isJAREntry() || c instanceof SimpleURLContent
-    → un seul flux : c.openStream()
-zip = u.getJAREntryURL()          // file:… en pratique
-e   = URLDecoder.decode(u.getJAREntryName(), "UTF-8")   // getJAREntryName ne décode pas (javadoc)
+    → a single stream: c.openStream()
+zip = u.getJAREntryURL()          // file:… in practice
+e   = URLDecoder.decode(u.getJAREntryName(), "UTF-8")   // getJAREntryName does not decode (javadoc)
 if c instanceof ResourceURLContent
-    if r.isMultiPartResource() && e.contains("/") → entrées qui commencent par e[0..lastIndexOf('/')+1]
-    else → un seul flux
+    if r.isMultiPartResource() && e.contains("/") → entries starting with e[0..lastIndexOf('/')+1]
+    else → a single stream
 else if c.getClass().getName().equals("com.eteks.sweethome3d.io.HomeURLContent")
-    if e.indexOf('/') > 0 → entrées qui commencent par e[0..indexOf('/')+1]
-    else → un seul flux
-else → toutes les entrées du zip
+    if e.indexOf('/') > 0 → entries starting with e[0..indexOf('/')+1]
+    else → a single stream
+else → all the zip's entries
 ```
 
-Détails utiles :
-- **Lister et lire les entrées** : ouvrir `new ZipFile(new File(zip.toURI()))`, comme le fait SH3D (`ContentDigestManager.getZipURLEntries`, plus rapide que `ZipInputStream`), avec un repli sur `ZipInputStream(zip.openStream())` pour les URL non `file:`. Les URL `jar:` construites par SH3D encodent les noms d'entrée avec `URLEncoder.encode(...).replace("+", "%20")`, `/` compris. Il faut donc comparer avec les noms **décodés** du zip.
-- **Fichier sous-jacent selon la classe** :
-  - `HomeURLContent` : la **copie temporaire** du `.sh3d` (`open*.sweethome3d`), pas le fichier de l'utilisateur. `HomeFileRecorder.readHome` passe en effet un `FileInputStream`, et `DefaultHomeInputStream.readHome` recopie le flux dans `OperatingSystem.createTemporaryFile("open", ".sweethome3d")`.
-  - `TemporaryURLContent` : un fichier `import*.zip`, `temp*.ext` ou `icon*.png` du dossier temporaire.
-  - `ResourceURLContent` du catalogue : `Furniture.jar` ou `Textures.jar` de l'installation (`build.xml`, cibles `furniture` et `textures`, déplacés dans `lib/` ou `Contents/app`).
-- `URLContent.openStream` désactive les caches de `JarURLConnection` quand le zip est inscriptible, pour pouvoir fermer et supprimer le fichier, notamment sous Windows (commentaire dans `URLContent.openStream`).
-- **Taille avant transfert** :
-  - `URLContent.getSize()` renvoie, pour une entrée `jar:`, **la taille décompressée de tout le zip**. Pour un `HomeURLContent`, c'est donc la taille de **tout le `.sh3d`**.
-  - `ContentDigestManager.getContentSize(Content)` (public, `io`) applique les règles de dossier.
-  - Pour un modèle de meuble, `HomePieceOfFurniture.getModelSize()` (5.5, API `model`) donne directement la taille décompressée des fichiers du modèle. Elle est renseignée à la lecture (`DefaultHomeInputStream.checkModelSizes`) et à l'import.
-- **Thread** : un contenu est immuable, donc ses octets peuvent être lus hors de l'EDT (déduit). SH3D le fait lui-même : l'enregistrement écrit un clone dans un thread (`HomeController`, « Clone home to save it safely in a threaded task »).
+Useful details:
+- **Listing and reading entries**: open `new ZipFile(new File(zip.toURI()))`, as SH3D does (`ContentDigestManager.getZipURLEntries`, faster than `ZipInputStream`), with a fallback to `ZipInputStream(zip.openStream())` for non-`file:` URLs. The `jar:` URLs built by SH3D encode entry names with `URLEncoder.encode(...).replace("+", "%20")`, `/` included. Comparisons must therefore be made against the zip's **decoded** names.
+- **Underlying file by class**:
+  - `HomeURLContent`: the **temporary copy** of the `.sh3d` (`open*.sweethome3d`), not the user's file. `HomeFileRecorder.readHome` indeed passes a `FileInputStream`, and `DefaultHomeInputStream.readHome` copies the stream into `OperatingSystem.createTemporaryFile("open", ".sweethome3d")`.
+  - `TemporaryURLContent`: an `import*.zip`, `temp*.ext` or `icon*.png` file in the temporary folder.
+  - Catalogue `ResourceURLContent`: the installation's `Furniture.jar` or `Textures.jar` (`build.xml`, targets `furniture` and `textures`, moved into `lib/` or `Contents/app`).
+- `URLContent.openStream` disables `JarURLConnection` caches when the zip is writable, so that the file can be closed and deleted, notably under Windows (comment in `URLContent.openStream`).
+- **Size before transfer**:
+  - `URLContent.getSize()` returns, for a `jar:` entry, **the uncompressed size of the whole zip**. For a `HomeURLContent`, that is therefore the size of **the whole `.sh3d`**.
+  - `ContentDigestManager.getContentSize(Content)` (public, `io`) applies the folder rules.
+  - For a furniture model, `HomePieceOfFurniture.getModelSize()` (5.5, `model` API) directly gives the uncompressed size of the model's files. It is filled in on read (`DefaultHomeInputStream.checkModelSizes`) and on import.
+- **Thread**: a content is immutable, so its bytes can be read off the EDT (deduced). SH3D does so itself: saving writes a clone in a thread (`HomeController`, "Clone home to save it safely in a threaded task").
 
-## 4. Identifier : le digest SHA-1 de `ContentDigestManager`
+## 4. Identifying: `ContentDigestManager`'s SHA-1 digest
 
-Source : `io/ContentDigestManager.java`.
+Source: `io/ContentDigestManager.java`.
 
-- `getContentDigest(Content)` est `public synchronized`. L'instance est un singleton (`getInstance()`). Les résultats sont mis en cache dans une `WeakHashMap<Content, byte[]>`, dont la clé utilise `URLContent.equals`, c'est-à-dire l'égalité d'URL.
-- **Calcul** : `MessageDigest("SHA-1")` est alimenté par les octets de chaque entrée retenue, à la suite, sans nom ni séparateur (`updateMessageDigest`). L'ordre est celui des entrées **triées par nom** (`Collections.sort(zipUrlEntries)` dans `getZipURLEntries`, `ZipEntryData.compareTo` sur le nom).
-  - `ResourceURLContent` multi-parties dans un jar : entrées du dossier, sous-dossiers compris, sauf le dossier lui-même, filtrées par `isSignificant` (`getResourceContentDigest`).
-  - `HomeURLContent` dont l'entrée contient un `/` : entrées de `N/`, filtrées par `isSignificant` (`getHomeContentDigest`).
-  - Autre `URLContent` `jar:` qui n'est pas une `SimpleURLContent` : **toutes** les entrées significatives du zip (`getZipContentDigest`).
-  - Sinon : le flux (`computeContentDigest`).
-  - `isSignificant` exclut seulement `LICENSE.TXT`, à la racine ou en fin de chemin, sans tenir compte de la casse.
-- **Invariance** (déduit) :
-  - Pour chaque règle, les entrées retenues lors de l'enregistrement deviennent exactement les entrées `N/…` relues. Leur ordre de tri est conservé, car tous les noms reçoivent le même préfixe `N/`, et leurs octets sont identiques.
-  - Une `SimpleURLContent` ou un contenu simple devient une entrée `N` unique, avec les mêmes octets.
-  - Le digest ne dépend ni de l'URL, ni du chemin d'installation, ni des noms d'entrée. Il est donc **identique sur toutes les machines** pour les mêmes octets.
-- **Usages internes** :
-  - déduplication à l'enregistrement (§2) ;
-  - entrée `ContentDigests` : `Name: N…` / `SHA-1-Digest: <Base64>`, écrite par `writeHome` et relue par `HomeContentContext.readContentDigests`. Elle sert à détecter une entrée endommagée, à la remplacer par un contenu du catalogue de même digest (`findUserPreferencesContent`), et à la partager avec le catalogue quand `preferPreferencesContent` vaut `true` ;
-  - `setContentDigest` permet de pré-renseigner un digest. Le catalogue le fait si la clé `iconDigest#N` / `modelDigest#N` / `planIconDigest#N` existe, ce qui n'est **le cas pour aucune entrée** des `.properties` par défaut (0 occurrence de `Digest#`). Un plugin pourrait l'appeler sur un contenu reçu pour éviter de relire les octets (déduit). Il ferait alors confiance à l'émetteur.
-- **Pièges** :
-  - une `IOException` pendant le calcul met en cache `INVALID_CONTENT_DIGEST` (un tableau vide). `equals` renvoie alors `false` ;
-  - la méthode est `synchronized` sur le singleton, si bien que le calcul d'un gros digest bloque tous les autres appels, y compris ceux d'un enregistrement de SH3D (déduit) ;
-  - `getZipURLEntries` est package-private.
-- **Qualité de l'identifiant** (déduit) : SHA-1 sur une concaténation sans délimiteurs. Un découpage différent des mêmes octets en entrées donne le même digest. C'est sans conséquence pour reconnaître des contenus, mais ce n'est pas une empreinte de sécurité.
-- **Accès sans `io`** : l'algorithme ci-dessus se recode avec `tools` + `java.security.MessageDigest` + `java.util.zip`, à condition de reconnaître `HomeURLContent` par son nom de classe (déduit).
+- `getContentDigest(Content)` is `public synchronized`. The instance is a singleton (`getInstance()`). Results are cached in a `WeakHashMap<Content, byte[]>`, whose key uses `URLContent.equals`, that is URL equality.
+- **Computation**: `MessageDigest("SHA-1")` is fed the bytes of each selected entry, one after another, with no name or separator (`updateMessageDigest`). The order is that of the entries **sorted by name** (`Collections.sort(zipUrlEntries)` in `getZipURLEntries`, `ZipEntryData.compareTo` on the name).
+  - Multi-part `ResourceURLContent` in a jar: entries of the folder, subfolders included, except the folder itself, filtered by `isSignificant` (`getResourceContentDigest`).
+  - `HomeURLContent` whose entry contains a `/`: entries of `N/`, filtered by `isSignificant` (`getHomeContentDigest`).
+  - Other `jar:` `URLContent` that is not a `SimpleURLContent`: **all** the zip's significant entries (`getZipContentDigest`).
+  - Otherwise: the stream (`computeContentDigest`).
+  - `isSignificant` excludes only `LICENSE.TXT`, at the root or at the end of a path, case-insensitively.
+- **Invariance** (deduced):
+  - For each rule, the entries selected on save become exactly the `N/…` entries read back. Their sort order is preserved, since all names receive the same `N/` prefix, and their bytes are identical.
+  - A `SimpleURLContent` or a simple content becomes a single `N` entry, with the same bytes.
+  - The digest depends neither on the URL, nor on the installation path, nor on the entry names. It is therefore **identical on all machines** for the same bytes.
+- **Internal uses**:
+  - deduplication on save (§2);
+  - `ContentDigests` entry: `Name: N…` / `SHA-1-Digest: <Base64>`, written by `writeHome` and read back by `HomeContentContext.readContentDigests`. It is used to detect a damaged entry, to replace it with a catalogue content with the same digest (`findUserPreferencesContent`), and to share it with the catalogue when `preferPreferencesContent` is `true`;
+  - `setContentDigest` allows a digest to be pre-filled. The catalogue does so if the key `iconDigest#N` / `modelDigest#N` / `planIconDigest#N` exists, which is **the case for no entry** of the default `.properties` (0 occurrences of `Digest#`). A plugin could call it on a received content to avoid rereading the bytes (deduced). It would then trust the sender.
+- **Pitfalls**:
+  - an `IOException` during computation caches `INVALID_CONTENT_DIGEST` (an empty array). `equals` then returns `false`;
+  - the method is `synchronized` on the singleton, so computing a large digest blocks all other calls, including those of an SH3D save (deduced);
+  - `getZipURLEntries` is package-private.
+- **Quality of the identifier** (deduced): SHA-1 over a concatenation without delimiters. A different split of the same bytes into entries gives the same digest. This is of no consequence for recognising contents, but it is not a security fingerprint.
+- **Access without `io`**: the algorithm above can be recoded with `tools` + `java.security.MessageDigest` + `java.util.zip`, provided `HomeURLContent` is recognised by its class name (deduced).
 
-## 5. Transmettre et recréer un contenu équivalent
+## 5. Transmitting and recreating an equivalent content
 
-### 5.1 Recette `TemporaryURLContent` (API garantie)
+### 5.1 `TemporaryURLContent` recipe (guaranteed API)
 
-Déduit du code de l'assistant d'import et du §2 :
-- **Contenu simple** (image, icône, OBJ sans dépendance) : écrire les octets dans `OperatingSystem.createTemporaryFile("x", ext)` (`tools`, public), en **conservant l'extension**, comme `TemporaryURLContent.copyToTemporaryURLContent`. Puis `new TemporaryURLContent(file.toURI().toURL())`.
-- **Contenu multi-parties** : écrire un zip temporaire qui ne contient **que** les entrées de l'unité, avec des noms relatifs (préfixe `N/` ou dossier de ressource retiré). Puis `new TemporaryURLContent(new URL("jar:" + zip.toURI().toURL() + "!/" + URLEncoder.encode(primaire, "UTF-8").replace("+", "%20").replace("%2F", "/")))`. L'encodage est celui de `ImportedFurnitureWizardStepsPanel` (ligne ~1301).
-  - *Primaire* : l'entrée pointée par l'URL d'origine, privée du même préfixe. Elle doit être transmise avec les octets, car c'est elle que `ModelManager` charge. Le MTL et les textures sont résolus relativement à elle.
-  - Pour une source « tout le zip » (`TemporaryURLContent` ou `PreferencesURLContent` `jar:`), envoyer le zip entier. Il peut contenir des fichiers sans rapport avec le modèle (§1).
-- **Rendu** : `ModelManager.loadModel` accepte n'importe quelle `URLContent`, et copie en fichier temporaire tout autre `Content`. Les caches de rendu (`ModelManager.loadedModelNodes`, `TextureManager.contentTextures`, `IconManager.icons`) sont des `WeakHashMap<Content, …>`. Réutiliser **la même instance** pour un même digest évite des chargements et des fichiers en double (déduit).
-- **Enregistrement** : une `TemporaryURLContent` est embarquée dans les deux modes. Le zip est recopié entier sous `N/…`. À la relecture, on obtient un `HomeURLContent` de même digest (§4).
-- **Ne pas fabriquer d'implémentation maison de `Content`** (par exemple en mémoire) (déduit) :
-  - elle ne serait embarquée qu'en `INCLUDE_ALL_CONTENT` ;
-  - elle serait toujours un flux unique, donc impossible pour un modèle multi-parties ;
-  - `ModelManager` la recopierait de toute façon sur disque.
+Deduced from the import wizard's code and from §2:
+- **Simple content** (image, icon, OBJ without dependency): write the bytes into `OperatingSystem.createTemporaryFile("x", ext)` (`tools`, public), **keeping the extension**, like `TemporaryURLContent.copyToTemporaryURLContent`. Then `new TemporaryURLContent(file.toURI().toURL())`.
+- **Multi-part content**: write a temporary zip containing **only** the unit's entries, with relative names (`N/` prefix or resource folder removed). Then `new TemporaryURLContent(new URL("jar:" + zip.toURI().toURL() + "!/" + URLEncoder.encode(primary, "UTF-8").replace("+", "%20").replace("%2F", "/")))`. The encoding is that of `ImportedFurnitureWizardStepsPanel` (line ~1301).
+  - *Primary*: the entry pointed to by the original URL, stripped of the same prefix. It must be transmitted with the bytes, since it is the one `ModelManager` loads. The MTL and textures are resolved relative to it.
+  - For a "whole zip" source (`jar:` `TemporaryURLContent` or `PreferencesURLContent`), send the whole zip. It may contain files unrelated to the model (§1).
+- **Rendering**: `ModelManager.loadModel` accepts any `URLContent`, and copies any other `Content` to a temporary file. The rendering caches (`ModelManager.loadedModelNodes`, `TextureManager.contentTextures`, `IconManager.icons`) are `WeakHashMap<Content, …>`s. Reusing **the same instance** for the same digest avoids duplicate loads and files (deduced).
+- **Saving**: a `TemporaryURLContent` is embedded in both modes. The zip is copied whole under `N/…`. On reading back, a `HomeURLContent` with the same digest is obtained (§4).
+- **Do not build a home-made `Content` implementation** (for example in memory) (deduced):
+  - it would be embedded only with `INCLUDE_ALL_CONTENT`;
+  - it would always be a single stream, hence impossible for a multi-part model;
+  - `ModelManager` would copy it to disk anyway.
 
-### 5.2 Contenus du catalogue par défaut : ne pas transférer les octets
+### 5.2 Default catalogue contents: do not transfer the bytes
 
-Déduit :
-- `HomePieceOfFurniture.getCatalogId()` et `HomeTexture.getCatalogId()` (API `model`) donnent l'id du catalogue, par exemple `eTeks#bed140x190` (`id#1` de `io/DefaultFurnitureCatalog.properties`). Le catalogue par défaut compte 178 entrées `model#` et 26 entrées `image#` de textures.
-- Côté récepteur, il faut parcourir `getUserPreferences().getFurnitureCatalog()` / `getTexturesCatalog()`, trouver l'élément de même id, puis comparer le digest de son `getModel()` / `getIcon()` / `getPlanIcon()` / `getImage()` au digest reçu.
-- S'ils sont égaux, on réutilise ce `ResourceURLContent` local. Il sera embarqué normalement à l'enregistrement, puisque l'application est en `INCLUDE_ALL_CONTENT`.
-- Sinon, on demande les octets : catalogue modifié, bibliothèques `.sh3f` différentes, contenu modifié par l'utilisateur.
-- Ne vérifier que l'élément trouvé par id évite de calculer les digests de tout le catalogue. Les ressources de `io/resources` pèsent 110 Mo dans les sources.
+Deduced:
+- `HomePieceOfFurniture.getCatalogId()` and `HomeTexture.getCatalogId()` (`model` API) give the catalogue id, for example `eTeks#bed140x190` (`id#1` of `io/DefaultFurnitureCatalog.properties`). The default catalogue has 178 `model#` entries and 26 texture `image#` entries.
+- On the receiver side, go through `getUserPreferences().getFurnitureCatalog()` / `getTexturesCatalog()`, find the item with the same id, then compare the digest of its `getModel()` / `getIcon()` / `getPlanIcon()` / `getImage()` with the received digest.
+- If they are equal, reuse this local `ResourceURLContent`. It will be embedded normally on save, since the application uses `INCLUDE_ALL_CONTENT`.
+- Otherwise, request the bytes: modified catalogue, different `.sh3f` libraries, content modified by the user.
+- Checking only the item found by id avoids computing the digests of the whole catalogue. The `io/resources` resources weigh 110 MB in the sources.
 
-### 5.3 Variante : emballer un contenu avec le format `.sh3d` (`io`, non garanti)
+### 5.3 Variant: wrapping a content with the `.sh3d` format (`io`, not guaranteed)
 
-Déduit du code, non testé :
-1. Créer `new Home()` avec un `Label` qui porte `setProperty("c", content)` (propriétés `Content`, 7.2).
-2. L'écrire avec `new DefaultHomeOutputStream(out, 0, ContentRecording.INCLUDE_ALL_CONTENT, true, null)`. Le flux obtenu contient l'entrée `Home`, les entrées `ContentDigests` et `0[/…]` : l'unité exacte que SH3D aurait écrite, avec son digest.
-3. Le relire avec `new DefaultHomeInputStream(in, ContentRecording.INCLUDE_ALL_CONTENT, null, null, false).readHome()`. On récupère `label.getContentProperty("c")`, qui est un **`HomeURLContent`**, comme pour un fichier ouvert.
+Deduced from the code, not tested:
+1. Create `new Home()` with a `Label` carrying `setProperty("c", content)` (`Content` properties, 7.2).
+2. Write it with `new DefaultHomeOutputStream(out, 0, ContentRecording.INCLUDE_ALL_CONTENT, true, null)`. The resulting stream contains the `Home` entry, the `ContentDigests` and `0[/…]` entries: the exact unit SH3D would have written, with its digest.
+3. Read it back with `new DefaultHomeInputStream(in, ContentRecording.INCLUDE_ALL_CONTENT, null, null, false).readHome()`. You get `label.getContentProperty("c")`, which is a **`HomeURLContent`**, as for an opened file.
 
-Avantages : aucune règle à recoder, et l'intégrité est vérifiée par `ContentDigests` à la lecture (`HomeContentContext.lookupContent` → `DamagedHomeIOException` ou `setRepaired`).
+Advantages: no rule to recode, and integrity is checked by `ContentDigests` on read (`HomeContentContext.lookupContent` → `DamagedHomeIOException` or `setRepaired`).
 
-Inconvénients :
-- dépend de `io` ;
-- produit un fichier temporaire `open*.sweethome3d` par contenu reçu ;
-- lit le flux jusqu'à EOF (§7).
+Drawbacks:
+- depends on `io`;
+- produces one temporary file `open*.sweethome3d` per received content;
+- reads the stream until EOF (§7).
 
-### 5.4 Brancher le contenu dans le modèle
+### 5.4 Plugging the content into the model
 
-Seuls les meubles ont des setters. Les objets « valeur » sont immuables (`sh3d-plugin-api.md` §3) :
-- **Meubles** : `HomePieceOfFurniture.setModel`, `setIcon` et `setPlanIcon` (6.5, émettent MODEL, ICON et PLAN_ICON).
-- **`HomeTexture`** : il faut la reconstruire. `new HomeTexture(TextureImage, xOffset, yOffset, angle, scale, fittingArea, leftToRightOriented)` ne recopie le `catalogId` que si l'argument est une `HomeTexture` ou une `CatalogTexture`. Pour changer l'image en gardant l'id, il faut passer par `new CatalogTexture(id, name, image, width, height, creator)` (`model/HomeTexture.java`, constructeur l. 114).
-- **`BackgroundImage`** et **`HomeMaterial`** : à reconstruire de la même façon.
+Only furniture has setters. "Value" objects are immutable (`sh3d-plugin-api.md` §3):
+- **Furniture**: `HomePieceOfFurniture.setModel`, `setIcon` and `setPlanIcon` (6.5, fire MODEL, ICON and PLAN_ICON).
+- **`HomeTexture`**: must be rebuilt. `new HomeTexture(TextureImage, xOffset, yOffset, angle, scale, fittingArea, leftToRightOriented)` copies the `catalogId` only if the argument is a `HomeTexture` or a `CatalogTexture`. To change the image while keeping the id, go through `new CatalogTexture(id, name, image, width, height, creator)` (`model/HomeTexture.java`, constructor l. 114).
+- **`BackgroundImage`** and **`HomeMaterial`**: to be rebuilt the same way.
 
-## 6. Enregistrement du `.sh3d` chez l'hôte et chez l'invité
+## 6. Saving the `.sh3d` at the host's and at the guest's
 
-- **Recorder de l'application** : `SweetHome3D.getHomeRecorder()` renvoie `new HomeFileRecorder(0, false, prefs, false, true, true)` :
-  - compression 0 ;
-  - `includeOnlyTemporaryContent = false`, donc `INCLUDE_ALL_CONTENT` ;
-  - `preferences` sert à réparer les contenus endommagés ;
-  - `preferPreferencesContent = false` ;
-  - `preferXmlEntry = true`, donc les entrées `Home` + `Home.xml` sont écrites et `Home.xml` est relu en priorité ;
+- **Application recorder**: `SweetHome3D.getHomeRecorder()` returns `new HomeFileRecorder(0, false, prefs, false, true, true)`:
+  - compression 0;
+  - `includeOnlyTemporaryContent = false`, hence `INCLUDE_ALL_CONTENT`;
+  - `preferences` is used to repair damaged contents;
+  - `preferPreferencesContent = false`;
+  - `preferXmlEntry = true`, so the `Home` + `Home.xml` entries are written and `Home.xml` is read first;
   - `acceptUrl = true`.
 
-  « Enregistrer et compresser » utilise la même configuration au niveau 9 (`getHomeRecorder(Type.COMPRESSED)`). L'auto-sauvegarde utilise aussi `application.getHomeRecorder()` (`io/AutoRecoveryManager`, l. 264).
-- **`HomeFileRecorder.writeHome(home, name)`** :
-  1. écrit dans `save*.sweethome3d` (fichier temporaire) avec `DefaultHomeOutputStream` ;
-  2. vérifie l'espace disque ;
-  3. recopie le résultat **par-dessus** le fichier cible, pour conserver ses droits ;
-  4. relit le préfixe pour vérifier le fichier (`isPrefixCorrect`).
-- **Pas de rebranchement après l'enregistrement** : `HomeController` enregistre un `home.clone()`, et les `Content` du home vivant ne sont pas remplacés. Après un enregistrement, l'hôte garde ses `TemporaryURLContent` et ses `HomeURLContent`, qui pointent vers les fichiers temporaires, et les ré-embarque à chaque enregistrement. Ces fichiers restent donc lisibles pendant toute la session (déduit).
-- **Conséquences pour la session** (déduit) :
-  - Chez **l'hôte** : un contenu reçu sous forme de `TemporaryURLContent` est écrit dans son vrai `.sh3d` à son prochain enregistrement, quel que soit le mode.
-  - Chez **l'invité** : sa copie locale est enregistrée par le même recorder. Elle embarque tout, y compris les `ResourceURLContent` du catalogue, et elle est donc autonome.
-  - Un contenu de catalogue (`ResourceURLContent`) n'est jamais « seulement référencé » par l'application. Il ne le serait qu'avec un recorder configuré en `INCLUDE_TEMPORARY_CONTENT`, ce que l'application ne fait jamais.
-- **Cas `jar:` multi-parties** :
-  - un zip importé est recopié **en entier** sous `N/<nom>` ;
-  - un modèle multi-parties du catalogue est réduit à son dossier, sous `N/<fichier>` ;
-  - un `HomeURLContent` `N/…` est recopié avec son dossier ;
-  - une `SimpleURLContent` (texture extraite d'un modèle) est écrite seule sous `N`.
+  "Save and compress" uses the same configuration at level 9 (`getHomeRecorder(Type.COMPRESSED)`). Auto-save also uses `application.getHomeRecorder()` (`io/AutoRecoveryManager`, l. 264).
+- **`HomeFileRecorder.writeHome(home, name)`**:
+  1. writes into `save*.sweethome3d` (temporary file) with `DefaultHomeOutputStream`;
+  2. checks disk space;
+  3. copies the result **over** the target file, to keep its permissions;
+  4. rereads the prefix to check the file (`isPrefixCorrect`).
+- **No rewiring after saving**: `HomeController` saves a `home.clone()`, and the live home's `Content`s are not replaced. After a save, the host keeps its `TemporaryURLContent`s and `HomeURLContent`s, which point to the temporary files, and re-embeds them on every save. These files therefore remain readable throughout the session (deduced).
+- **Consequences for the session** (deduced):
+  - At **the host's**: a content received as a `TemporaryURLContent` is written into their real `.sh3d` on their next save, whatever the mode.
+  - At **the guest's**: their local copy is saved by the same recorder. It embeds everything, including the catalogue's `ResourceURLContent`s, and is therefore self-contained.
+  - A catalogue content (`ResourceURLContent`) is never "only referenced" by the application. It would be only with a recorder configured with `INCLUDE_TEMPORARY_CONTENT`, which the application never does.
+- **Multi-part `jar:` cases**:
+  - an imported zip is copied **whole** under `N/<name>`;
+  - a multi-part catalogue model is reduced to its folder, under `N/<file>`;
+  - a `HomeURLContent` `N/…` is copied with its folder;
+  - a `SimpleURLContent` (texture extracted from a model) is written alone under `N`.
 
-## 7. Une maison entière vers ou depuis un flux
+## 7. A whole home to or from a stream
 
-- **Écrire** : `new DefaultHomeOutputStream(out, niveau, ContentRecording.INCLUDE_ALL_CONTENT, true, new HomeXMLExporter()).writeHome(clone)`.
-  - Toutes ces classes sont publiques dans `io`. `HomeXMLExporter` a un constructeur public implicite.
-  - `writeHome` ouvre un `ZipOutputStream` sur `out`, termine par `zipOut.finish()` et **ne ferme pas** `out`.
-  - Le `clone` se fait avec `home.clone()` sur l'EDT, puis l'écriture dans un autre thread, comme dans `HomeController` (déduit pour un plugin).
-  - La lecture des contenus passe par des tampons de 8 Ko. Aucun contenu n'est chargé entièrement en mémoire.
-- **Lire** : `new DefaultHomeInputStream(in, ContentRecording.INCLUDE_ALL_CONTENT, new HomeXMLHandler(prefs), prefs, false).readHome()`.
-  - Si le flux commence par `PK`, il est **recopié en entier** dans `open*.sweethome3d` (`CopiedInputStream`). La validité est vérifiée en lisant chaque entrée, et si nécessaire un fichier réduit aux entrées valides est créé (`part*.sh3d`).
-  - Le home est ensuite lu depuis `Home.xml`, ou depuis `Home` si aucun handler n'est fourni. Ses contenus deviennent des `HomeURLContent` vers cette copie.
-  - **EOF obligatoire** : `isZipFileValidUsingInputStream` ferme le `ZipInputStream`. Cette fermeture appelle `CopiedInputStream.close()`, qui « Copy remaining bytes » jusqu'à `-1`, puis ferme le flux sous-jacent. Sur un socket, il faut donc passer un flux borné à la taille annoncée, qui ne ferme pas le socket (déduit).
-  - Le constructeur `DefaultHomeInputStream(File, …)` lit le fichier **sans copie**. Les `HomeURLContent` pointeraient alors vers ce fichier, ce qui casserait les contenus s'il était écrasé ou supprimé. L'application ne l'utilise pas (déduit).
-- **`HomeRecorder` / `HomeFileRecorder`** :
-  - `HomeRecorder` (`model`, garanti) ne travaille qu'avec des noms (`writeHome(Home, String)`, `readHome(String)`, `exists`) ;
-  - `HomeFileRecorder.writeHome` écrit forcément un `File` ;
-  - `readHome` accepte une URL si `acceptUrl` vaut `true`, le constructeur à 6 arguments n'existant pas en 5.3 ;
-  - un plugin ne peut pas obtenir le recorder de l'application par l'API : `Plugin` n'a pas de `getApplication`, `HomeController.application` est privé et sans getter (recherche de `getApplication` dans `plugin`, `viewcontroller` et `model`). Il peut seulement instancier son propre `HomeFileRecorder` (`io`).
-- **Piste pour l'arrivée d'un invité** (tickets 07/09, déduit, non testé) :
-  - `HomeController.open(String)` (`viewcontroller`, garanti) lit avec `application.getHomeRecorder()`, qui a `acceptUrl = true`, puis ouvre une **nouvelle fenêtre** ;
-  - un invité pourrait donc ouvrir un `.sh3d` reçu et écrit dans un fichier, ou même une URL `http://hôte/...` ;
-  - mais `home.getName()` vaut alors ce nom, et un simple « Enregistrer » écrirait `new File(nom)`. Pour une URL, ce chemin est absurde.
+- **Writing**: `new DefaultHomeOutputStream(out, level, ContentRecording.INCLUDE_ALL_CONTENT, true, new HomeXMLExporter()).writeHome(clone)`.
+  - All these classes are public in `io`. `HomeXMLExporter` has an implicit public constructor.
+  - `writeHome` opens a `ZipOutputStream` on `out`, ends with `zipOut.finish()` and **does not close** `out`.
+  - The clone is made with `home.clone()` on the EDT, then written in another thread, as in `HomeController` (deduced for a plugin).
+  - Contents are read through 8 KB buffers. No content is loaded entirely into memory.
+- **Reading**: `new DefaultHomeInputStream(in, ContentRecording.INCLUDE_ALL_CONTENT, new HomeXMLHandler(prefs), prefs, false).readHome()`.
+  - If the stream starts with `PK`, it is **copied whole** into `open*.sweethome3d` (`CopiedInputStream`). Validity is checked by reading each entry, and if necessary a file reduced to the valid entries is created (`part*.sh3d`).
+  - The home is then read from `Home.xml`, or from `Home` if no handler is provided. Its contents become `HomeURLContent`s pointing to this copy.
+  - **EOF required**: `isZipFileValidUsingInputStream` closes the `ZipInputStream`. This close calls `CopiedInputStream.close()`, which does "Copy remaining bytes" up to `-1`, then closes the underlying stream. On a socket, a stream bounded to the announced size, which does not close the socket, must therefore be passed (deduced).
+  - The `DefaultHomeInputStream(File, …)` constructor reads the file **without copying**. The `HomeURLContent`s would then point to that file, which would break the contents if it were overwritten or deleted. The application does not use it (deduced).
+- **`HomeRecorder` / `HomeFileRecorder`**:
+  - `HomeRecorder` (`model`, guaranteed) works only with names (`writeHome(Home, String)`, `readHome(String)`, `exists`);
+  - `HomeFileRecorder.writeHome` necessarily writes a `File`;
+  - `readHome` accepts a URL if `acceptUrl` is `true`, the 6-argument constructor not existing in 5.3;
+  - a plugin cannot obtain the application's recorder through the API: `Plugin` has no `getApplication`, `HomeController.application` is private with no getter (search for `getApplication` in `plugin`, `viewcontroller` and `model`). It can only instantiate its own `HomeFileRecorder` (`io`).
+- **Lead for a guest's arrival** (tickets 07/09, deduced, not tested):
+  - `HomeController.open(String)` (`viewcontroller`, guaranteed) reads with `application.getHomeRecorder()`, which has `acceptUrl = true`, then opens a **new window**;
+  - a guest could therefore open a received `.sh3d` written to a file, or even an `http://host/...` URL;
+  - but `home.getName()` is then that name, and a plain "Save" would write `new File(name)`. For a URL, that path is absurd.
 
-## 8. API garantie ou non, et stabilité
+## 8. Guaranteed API or not, and stability
 
-- Le guide développeur autorise seulement `plugin`, `model`, `tools` et `viewcontroller` : « Don't rely on their API [swing, j3d, io, …], as it may still change in the future with no guarantee of upward compatibility » ([Plugin developer guide](https://www.sweethome3d.com/pluginDeveloperGuide.jsp)).
-- **Garanti** :
-  - `Content`, `HomeRecorder`, `HomeApplication`, `Home.clone` (`model`) ;
-  - `URLContent`, `TemporaryURLContent` (`copyToTemporaryURLContent`), `ResourceURLContent`, `SimpleURLContent`, `OperatingSystem.createTemporaryFile` (`tools`) ;
+- The developer guide allows only `plugin`, `model`, `tools` and `viewcontroller`: "Don't rely on their API [swing, j3d, io, …], as it may still change in the future with no guarantee of upward compatibility" ([Plugin developer guide](https://www.sweethome3d.com/pluginDeveloperGuide.jsp)).
+- **Guaranteed**:
+  - `Content`, `HomeRecorder`, `HomeApplication`, `Home.clone` (`model`);
+  - `URLContent`, `TemporaryURLContent` (`copyToTemporaryURLContent`), `ResourceURLContent`, `SimpleURLContent`, `OperatingSystem.createTemporaryFile` (`tools`);
   - `HomeController.open(String)` (`viewcontroller`).
-- **Non garanti (`io`)** : `ContentDigestManager`, `DefaultHomeOutputStream`, `DefaultHomeInputStream`, `ContentRecording`, `HomeFileRecorder`, `HomeXMLExporter`, `HomeXMLHandler`. `HomeURLContent`, `HomeContentContext` et `PreferencesURLContent` ne sont même pas accessibles.
-- **Diff mesuré** (lignes de code hors commentaires, fichiers extraits des archives officielles) :
+- **Not guaranteed (`io`)**: `ContentDigestManager`, `DefaultHomeOutputStream`, `DefaultHomeInputStream`, `ContentRecording`, `HomeFileRecorder`, `HomeXMLExporter`, `HomeXMLHandler`. `HomeURLContent`, `HomeContentContext` and `PreferencesURLContent` are not even accessible.
+- **Measured diff** (lines of code excluding comments, files extracted from the official archives):
 
-| Fichier | 6.4 → 7.6.1 | 5.3 → 7.6.1 (signatures publiques) |
+| File | 6.4 → 7.6.1 | 5.3 → 7.6.1 (public signatures) |
 |---|---|---|
-| `DefaultHomeOutputStream` | identique | identiques |
-| `DefaultHomeInputStream` | +6 lignes (rattrapage d'`IllegalArgumentException("MALFORMED")`) | ajout de `isPrefixCorrect()` et de `protected resolveObjectInputStreamObject` |
-| `HomeFileRecorder` | identique | ajout du constructeur à 6 arguments (`acceptUrl`) |
-| `ContentDigestManager` | `isSignificant` ajouté au cas « ressource hors jar » (développement) | ajout de `getContentSize` |
-| `ContentRecording`, `HomeURLContent`, `HomeContentContext`, `HomeRecorder`, `TemporaryURLContent` | identiques | identiques |
-| `URLContent`, `SimpleURLContent` | identiques | ajout de `getSize()` |
-| `ResourceURLContent` | identique | identique (espaces seulement) |
+| `DefaultHomeOutputStream` | identical | identical |
+| `DefaultHomeInputStream` | +6 lines (catching `IllegalArgumentException("MALFORMED")`) | addition of `isPrefixCorrect()` and of `protected resolveObjectInputStreamObject` |
+| `HomeFileRecorder` | identical | addition of the 6-argument constructor (`acceptUrl`) |
+| `ContentDigestManager` | `isSignificant` added to the "resource outside a jar" case (development) | addition of `getContentSize` |
+| `ContentRecording`, `HomeURLContent`, `HomeContentContext`, `HomeRecorder`, `TemporaryURLContent` | identical | identical |
+| `URLContent`, `SimpleURLContent` | identical | addition of `getSize()` |
+| `ResourceURLContent` | identical | identical (whitespace only) |
 
-  La sémantique du digest (règles de dossier, `isSignificant`, exclusion de `SimpleURLContent`) et le traitement par type à l'enregistrement sont déjà présents en 5.3 (archive 5.3 : `io/ContentDigestManager.java` l. 125-249, `io/DefaultHomeOutputStream.java` l. 209-395). Les en-têtes de copyright datent `DefaultHomeOutputStream` et `DefaultHomeInputStream` de 2008, `ContentRecording` de 2012 et `ContentDigestManager` de 2014. L'entrée `ContentDigests` date de 4.4 (commentaire de `HomeContentContext.readContentDigests`).
-- Inféré : malgré l'absence de garantie, ces classes `io` sont de fait stables depuis au moins 5.3. Le risque principal est qu'un changement de format futur modifie leur comportement, plus que leurs signatures.
+  The digest semantics (folder rules, `isSignificant`, exclusion of `SimpleURLContent`) and the per-type handling on save are already present in 5.3 (5.3 archive: `io/ContentDigestManager.java` l. 125-249, `io/DefaultHomeOutputStream.java` l. 209-395). The copyright headers date `DefaultHomeOutputStream` and `DefaultHomeInputStream` from 2008, `ContentRecording` from 2012 and `ContentDigestManager` from 2014. The `ContentDigests` entry dates from 4.4 (comment in `HomeContentContext.readContentDigests`).
+- Inferred: despite the lack of guarantee, these `io` classes have in fact been stable since at least 5.3. The main risk is that a future format change modifies their behaviour, more than their signatures.
 
-## 9. Taille, mémoire, fichiers temporaires
+## 9. Size, memory, temporary files
 
-- **Ordres de grandeur** :
-  - les ressources du catalogue par défaut font 110 Mo (`src/com/eteks/sweethome3d/io/resources`) ;
-  - 38 fichiers dépassent 1 Mo, le plus gros fait 5,6 Mo (`simple-door-4.obj`) ;
-  - un import depuis un zip embarque le zip entier de l'utilisateur ;
-  - l'application enregistre sans compression (niveau 0) ;
-  - inféré : un modèle importé peut peser des dizaines de Mo, et un `.sh3d` des centaines.
-- **Mémoire** : tout le code SH3D concerné lit et écrit en flux avec des tampons de 8 Ko : `writeZipEntry`, `updateMessageDigest`, `copyToTemporaryURLContent`, `CopiedInputStream`. Rien n'est chargé entièrement en mémoire. Inféré : le plugin doit faire de même (transfert par blocs), et éviter les `byte[]` de la taille d'un contenu (Java 8, heap par défaut de SH3D inconnu).
-- **Coût CPU et disque** :
-  - un enregistrement calcule le digest de chaque contenu (déduplication + `ContentDigests`), puis recopie ses octets. Un contenu est donc lu au moins deux fois, le digest restant en cache tant que l'instance vit ;
-  - la relecture d'une maison depuis un flux écrit une copie complète sur disque, puis relit tout pour valider le zip.
-- **Fichiers temporaires** (`tools/OperatingSystem`) :
-  - `createTemporaryFile` crée le fichier dans `<dossier d'application>/work/7400-<UUID de session>/` (sous-dossier `temporarySubFolder`, surchargeable par la propriété `com.eteks.sweethome3d.tools.temporarySubFolder`) et l'appelle avec `deleteOnExit()` ;
-  - un timer met à jour la date de modification du dossier de session chaque minute ;
-  - au lancement suivant, les dossiers `7400-*` âgés de plus de 7 jours sont supprimés au bout de 10 minutes ;
-  - `deleteTemporaryFiles()` vide le dossier de session.
-- **Nettoyage côté plugin** (déduit) :
-  - utiliser `OperatingSystem.createTemporaryFile` pour bénéficier de ce nettoyage ;
-  - ne **pas** supprimer un fichier temporaire tant qu'un `Content` peut encore le référencer : modèle, pile d'undo/redo, presse-papiers, caches `WeakHashMap` de rendu ;
-  - dédupliquer par digest côté récepteur, pour qu'un même asset reçu plusieurs fois ne crée qu'un seul fichier et une seule instance ;
-  - écrire les entrées reçues dans un zip plutôt que de les extraire sur disque évite les chemins `../` hostiles (zip slip). Il faut quand même borner les tailles annoncées.
+- **Orders of magnitude**:
+  - the default catalogue's resources weigh 110 MB (`src/com/eteks/sweethome3d/io/resources`);
+  - 38 files exceed 1 MB, the largest weighs 5.6 MB (`simple-door-4.obj`);
+  - an import from a zip embeds the user's whole zip;
+  - the application saves without compression (level 0);
+  - inferred: an imported model can weigh tens of MB, and a `.sh3d` hundreds.
+- **Memory**: all the SH3D code concerned reads and writes as streams with 8 KB buffers: `writeZipEntry`, `updateMessageDigest`, `copyToTemporaryURLContent`, `CopiedInputStream`. Nothing is loaded entirely into memory. Inferred: the plugin must do the same (transfer in chunks), and avoid `byte[]`s the size of a content (Java 8, SH3D's default heap unknown).
+- **CPU and disk cost**:
+  - a save computes the digest of each content (deduplication + `ContentDigests`), then copies its bytes. A content is therefore read at least twice, the digest staying cached as long as the instance lives;
+  - reading a home back from a stream writes a full copy to disk, then rereads everything to validate the zip.
+- **Temporary files** (`tools/OperatingSystem`):
+  - `createTemporaryFile` creates the file in `<application folder>/work/7400-<session UUID>/` (subfolder `temporarySubFolder`, overridable by the property `com.eteks.sweethome3d.tools.temporarySubFolder`) and calls it with `deleteOnExit()`;
+  - a timer updates the session folder's modification date every minute;
+  - at the next launch, `7400-*` folders older than 7 days are deleted after 10 minutes;
+  - `deleteTemporaryFiles()` empties the session folder.
+- **Cleanup on the plugin side** (deduced):
+  - use `OperatingSystem.createTemporaryFile` to benefit from this cleanup;
+  - do **not** delete a temporary file as long as a `Content` may still reference it: model, undo/redo stack, clipboard, rendering `WeakHashMap` caches;
+  - deduplicate by digest on the receiver side, so that the same asset received several times creates only one file and one instance;
+  - writing received entries into a zip rather than extracting them to disk avoids hostile `../` paths (zip slip). Announced sizes must still be bounded.
 
 ---
 
-## Inconnues
+## Unknowns
 
-- **Aucun des chemins « déduits » n'a été exécuté** : recréation par `TemporaryURLContent`, égalité des digests après transfert, emballage via un mini-home, `HomeController.open` sur une URL. Le premier prototype devrait vérifier `getContentDigest(original) == getContentDigest(recréé)` sur un modèle importé depuis un zip, un modèle multi-parties du catalogue, une texture `SimpleURLContent` et un contenu relu (`HomeURLContent`).
-- **Entrées de dossier dans les zips** (noms finissant par `/`) : elles sont listées par `getZipURLEntries` et recopiées par `writeZipEntries`. Je n'ai pas vérifié ce que renvoie `openStream` sur une telle entrée `jar:`. Elles ne changent pas le digest si elles sont vides (inféré).
-- **Catalogue de l'invité** : il peut différer de celui de l'hôte (bibliothèques `.sh3f` ajoutées, meubles supprimés du catalogue par l'utilisateur, « Mes meubles »). Je n'ai pas vérifié si la suppression d'un meuble du catalogue par défaut le retire de `getFurnitureCatalog()`. Il faut donc toujours prévoir le repli sur le transfert des octets.
-- **`catalogId` des textures issues d'un modèle** : `null`, puisque `CatalogTexture(null, …)` est utilisé dans `ModelManager.getMaterials`. Ces contenus passent donc toujours par le digest et les octets.
-- **Taille du heap et limites disque** : la mémoire maximale de la JVM selon les installeurs n'a pas été vérifiée. Le comportement du sandbox Mac App Store vis-à-vis du dossier temporaire `work` n'a pas été vérifié non plus (`sh3d-plugin-api.md` signale que les écritures sont restreintes au conteneur).
-- **`HomeController.open(String)` avec une URL** : la lecture semble possible, mais le comportement de « Enregistrer » sur un home nommé par une URL n'a pas été testé. Probablement une erreur, ou un fichier au chemin étrange (inféré).
-- **Version 5.3 et antérieures** : seules 5.3, 6.4 et 7.6.1 ont été comparées. Les versions intermédiaires sont supposées suivre la même trajectoire additive.
+- **None of the "deduced" paths has been executed**: recreation through `TemporaryURLContent`, digest equality after transfer, wrapping via a mini-home, `HomeController.open` on a URL. The first prototype should check `getContentDigest(original) == getContentDigest(recreated)` on a model imported from a zip, a multi-part catalogue model, a `SimpleURLContent` texture and a content read back (`HomeURLContent`).
+- **Folder entries in zips** (names ending with `/`): they are listed by `getZipURLEntries` and copied by `writeZipEntries`. I have not checked what `openStream` returns on such a `jar:` entry. They do not change the digest if they are empty (inferred).
+- **The guest's catalogue**: it may differ from the host's (added `.sh3f` libraries, furniture deleted from the catalogue by the user, "My furniture"). I have not checked whether deleting a piece of furniture from the default catalogue removes it from `getFurnitureCatalog()`. A fallback to transferring the bytes must therefore always be planned.
+- **`catalogId` of textures coming from a model**: `null`, since `CatalogTexture(null, …)` is used in `ModelManager.getMaterials`. These contents therefore always go through the digest and the bytes.
+- **Heap size and disk limits**: the JVM's maximum memory depending on the installers has not been checked. The behaviour of the Mac App Store sandbox regarding the `work` temporary folder has not been checked either (`sh3d-plugin-api.md` notes that writes are restricted to the container).
+- **`HomeController.open(String)` with a URL**: reading seems possible, but the behaviour of "Save" on a home named by a URL has not been tested. Probably an error, or a file at a strange path (inferred).
+- **Version 5.3 and earlier**: only 5.3, 6.4 and 7.6.1 have been compared. Intermediate versions are assumed to follow the same additive trajectory.

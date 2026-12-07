@@ -1,188 +1,188 @@
-# Tenue des grandes maisons
+# Holding up on large homes
 
-Recherche du 2026-12-06 pour le ticket `15-grandes-maisons`. Question : la synchronisation tient-elle sur une grande maison avec le plus petit tas réaliste (640 Mio, Windows 32 bits, [resource-bounds.md](resource-bounds.md) §1.5) ? Quelle taille de maison fait céder l'état complet, la copie connue, la comparaison, l'empreinte ou le débit des mouvements, et que faudrait-il changer ?
+Research of 2026-12-06 for ticket `15-large-homes`. Question: does synchronization hold up on a large home with the smallest realistic heap (640 MiB, 32-bit Windows, [resource-bounds.md](resource-bounds.md) §1.5)? What home size makes the full state, the known copy, the comparison, the fingerprint or the movement throughput give way, and what would need to change?
 
-Sources :
-- archive officielle `SweetHome3D-7.6.1-src.zip` (SourceForge, celle de `resource-bounds.md`) et `SweetHome3D-7.5-src.zip`. Chemins relatifs à `src/com/eteks/sweethome3d/`, numéros de ligne de 7.6.1. Le package `model` de 7.5 et celui de 7.6.1 ne diffèrent que par la ligne de copyright de chaque fichier (`diff -w`, lu). Les mesures utilisent donc le `SweetHome3D.jar` 7.6.1 officiel installé : ses classes du modèle valent celles de 7.5 ;
-- les 11 maisons `.sh3d` de [la galerie](https://www.sweethome3d.com/gallery.jsp), téléchargées le 2026-12-05 pour `resource-bounds.md` ;
-- la [table de propriétés](../../.scratch/realtime-sync/property-table.md), le [ticket 03](../../.scratch/realtime-sync/issues/03-protocol.md) (codec, salves de 30 ms, empreinte toutes les 10 s, trame ≤ 64 Mio, file d'écriture bornée), le [ticket 09](../../.scratch/realtime-sync/issues/09-arrival-and-reconnection.md), l'[ADR 0005](../adr/0005-detection-by-comparison.md) et l'[ADR 0009](../adr/0009-full-state-by-codec-and-reconnection-by-merge.md).
+Sources:
+- official archive `SweetHome3D-7.6.1-src.zip` (SourceForge, the one from `resource-bounds.md`) and `SweetHome3D-7.5-src.zip`. Paths relative to `src/com/eteks/sweethome3d/`, line numbers from 7.6.1. The `model` package of 7.5 and that of 7.6.1 only differ by the copyright line of each file (`diff -w`, read). The measurements therefore use the installed official 7.6.1 `SweetHome3D.jar`: its model classes are equivalent to those of 7.5;
+- the 11 `.sh3d` homes of [the gallery](https://www.sweethome3d.com/gallery.jsp), downloaded on 2026-12-05 for `resource-bounds.md`;
+- the [property table](../../.scratch/realtime-sync/property-table.md), [ticket 03](../../.scratch/realtime-sync/issues/03-protocol.md) (codec, 30 ms batches, fingerprint every 10 s, frame ≤ 64 MiB, bounded write queue), [ticket 09](../../.scratch/realtime-sync/issues/09-arrival-and-reconnection.md), [ADR 0005](../adr/0005-detection-by-comparison.md) and [ADR 0009](../adr/0009-full-state-by-codec-and-reconnection-by-merge.md).
 
-Étiquettes : **mesuré** = exécuté ici ; **lu** = lu dans la source citée ; **inféré** = conclusion tirée de la lecture ou des mesures, non exécutée. Environnement : Apple M2 Max (12 cœurs), macOS arm64, Corretto 17.0.9 (64 bits, références compressées). **Ni Java 8 ni Windows 32 bits n'ont été exécutés.** Toutes les durées valent pour cette machine, rapide : une machine modeste peut être plusieurs fois plus lente (inféré). Le code jetable (codec approché, banc, greffon de mesure) n'est pas versionné.
+Labels: **measured** = executed here; **read** = read in the cited source; **inferred** = conclusion drawn from reading or from the measurements, not executed. Environment: Apple M2 Max (12 cores), macOS arm64, Corretto 17.0.9 (64-bit, compressed references). **Neither Java 8 nor 32-bit Windows were executed.** All durations hold for this machine, which is fast: a modest machine can be several times slower (inferred). The throwaway code (approximate codec, bench, measurement plugin) is not versioned.
 
-## Résumé
+## Summary
 
-1. **La galerie est petite** (mesuré). De 141 à 1 332 objets par maison (`AlpsHotel` : 4 niveaux, 232 murs, 40 pièces, 1 037 meubles). Avec un codec approché piloté par la table de propriétés, l'état complet fait de 47 à 522 Ko, soit 316 à 445 o par objet, et 10 à 100 Ko compressé. Côté plugin, tout y coûte moins de 10 ms.
-2. **SH3D cède avant la synchronisation** (mesuré). Avec 640 Mio de tas et ses vues réelles (plan, 3D, tableau des meubles), une `AlpsHotel` empilée 5 fois (6 650 objets) tient à 381–431 Mio. Empilée 7 fois (9 314 objets), elle occupe 573 Mio au repos et provoque un `OutOfMemoryError` dans l'EDT et dans Java 3D pendant le déplacement de 1 000 meubles. Empilée 10 fois (13 302 objets), elle ne s'ouvre pas : `OutOfMemoryError` dès le chargement. Cela fait environ 50 Kio de tas par objet dans SH3D (inféré, pente des mesures).
-3. **Le plugin pèse peu à ce plafond** (mesuré). À 13 302 objets :
-   - copie connue : 14 Mio en un `byte[]` par (objet, groupe), soit 1,1 Kio par objet et environ 2 % de ce que SH3D tient pour le même objet. Concaténée en un `byte[]` par objet, elle tombe à environ 0,4 Kio par objet ;
-   - état complet : 5,8 Mo (1,05 Mo compressé), encodé en 136 ms.
+1. **The gallery is small** (measured). From 141 to 1,332 objects per home (`AlpsHotel`: 4 levels, 232 walls, 40 rooms, 1,037 pieces of furniture). With an approximate codec driven by the property table, the full state is 47 to 522 KB, i.e. 316 to 445 B per object, and 10 to 100 KB compressed. On the plugin side, everything costs less than 10 ms there.
+2. **SH3D gives way before synchronization does** (measured). With a 640 MiB heap and its real views (plan, 3D, furniture table), an `AlpsHotel` stacked 5 times (6,650 objects) holds at 381–431 MiB. Stacked 7 times (9,314 objects), it occupies 573 MiB at rest and causes an `OutOfMemoryError` in the EDT and in Java 3D while moving 1,000 pieces of furniture. Stacked 10 times (13,302 objects), it does not open: `OutOfMemoryError` as soon as it loads. That is about 50 KiB of heap per object in SH3D (inferred, slope of the measurements).
+3. **The plugin weighs little at this ceiling** (measured). At 13,302 objects:
+   - known copy: 14 MiB as one `byte[]` per (object, group), i.e. 1.1 KiB per object and about 2% of what SH3D holds for the same object. Concatenated into one `byte[]` per object, it drops to about 0.4 KiB per object;
+   - full state: 5.8 MB (1.05 MB compressed), encoded in 136 ms.
 
-   La trame de 64 Mio du ticket 03 ne serait atteinte que vers 150 000 objets, hors de portée de SH3D.
-4. **Un mouvement coûte d'abord à SH3D** (mesuré, lu). Dans SH3D, `setX` + `setY` coûtent de 0,6 ms par meuble déplacé (1 332 objets) à 4,8 ms (9 314 objets). La raison : chaque changement de propriété d'un meuble refiltre et retrie tout le tableau des meubles (`swing/FurnitureTable.java:698-706`). Détection, encodage et application du plugin coûtent environ 2 µs par objet, quelle que soit la taille de la maison. Une salve de 30 ms sature donc l'EDT du récepteur au-delà de quelques dizaines de meubles. Mais l'émetteur paie le même prix pour son propre geste : ses salves partent au rythme de SH3D, pas tous les 30 ms (inféré).
-5. **Le réseau ne cède pas le premier** (mesuré, inféré). Un meuble déplacé coûte 66 o par salve, dont 55 pour l'id (UUID de 53 caractères). 1 000 meubles tous les 30 ms feraient 2,1 Mio/s par invité. Mais SH3D met environ 2 s à déplacer 1 000 meubles dans une maison de 4 000 objets (point 4), ce qui ramène le débit réel autour de 32 Kio/s.
-6. **Le dépôt d'une sélection de centaines d'objets est gratuit côté plugin** (mesuré). 300 objets sont comparés et encodés en 0,6 ms. Leur déplacement par SH3D prend de 0,2 à 1,6 s selon la maison.
-7. **L'empreinte de 10 s tient jusqu'au plafond de SH3D** (mesuré). Relue sur le modèle et triée par id, elle prend 6 ms à 1 332 objets, 48 ms à 13 302, 150 ms à 39 902 et 519 ms à 133 002. Calculée sur la copie connue, elle coûte environ moitié moins. La comparaison complète (fusion à la reconnexion) coûte environ 2 µs par objet : 28 ms à 13 302 objets. Les propriétés du `Home`, comparées à chaque salve, coûtent 5 µs.
-8. **Un piège d'implémentation, mesuré** : l'index du groupe « conteneur ». `indexOf` sur la liste des meubles pour chaque meuble comparé rend la comparaison quadratique : 582 ms au lieu de 79 ms à 39 902 objets, 195 ms au lieu de 22 ms pour 10 000 meubles déplacés. Une table d'index construite une fois par passe ramène le coût à O(meubles) par salve : 2 ms à 31 000 meubles, 12 ms à 104 000.
-9. **L'arrivée crée les objets un à un, et chaque ajout coûte O(n)** (lu, mesuré). `Home.addPieceOfFurniture` et ses semblables recopient toute la liste à chaque ajout (`model/Home.java:818`, 1009, 1069…). Sans vues, c'est négligeable : 39 ms pour 9 390 objets, 1,2 s pour 93 900. Avec les vues de SH3D, réajouter un à un les 3 335 meubles de premier niveau de la maison de 6 650 objets prend 3,2 s, plus 1 s de mise à jour de l'EDT.
+   The 64 MiB frame of ticket 03 would only be reached around 150,000 objects, beyond SH3D's reach.
+4. **A movement costs SH3D first** (measured, read). In SH3D, `setX` + `setY` cost from 0.6 ms per moved piece of furniture (1,332 objects) to 4.8 ms (9,314 objects). The reason: each property change of a piece of furniture refilters and resorts the whole furniture table (`swing/FurnitureTable.java:698-706`). The plugin's detection, encoding and application cost about 2 µs per object, whatever the home size. A 30 ms batch therefore saturates the receiver's EDT beyond a few dozen pieces of furniture. But the sender pays the same price for its own gesture: its batches leave at SH3D's pace, not every 30 ms (inferred).
+5. **The network is not the first to give way** (measured, inferred). A moved piece of furniture costs 66 B per batch, 55 of which for the id (53-character UUID). 1,000 pieces of furniture every 30 ms would make 2.1 MiB/s per guest. But SH3D takes about 2 s to move 1,000 pieces of furniture in a 4,000-object home (point 4), which brings the actual throughput down to around 32 KiB/s.
+6. **Dropping a selection of hundreds of objects is free on the plugin side** (measured). 300 objects are compared and encoded in 0.6 ms. Moving them takes SH3D 0.2 to 1.6 s depending on the home.
+7. **The 10 s fingerprint holds up to SH3D's ceiling** (measured). Re-read from the model and sorted by id, it takes 6 ms at 1,332 objects, 48 ms at 13,302, 150 ms at 39,902 and 519 ms at 133,002. Computed on the known copy, it costs about half as much. The full comparison (merge at reconnection) costs about 2 µs per object: 28 ms at 13,302 objects. The `Home` properties, compared on each batch, cost 5 µs.
+8. **An implementation pitfall, measured**: the index of the "container" group. `indexOf` on the furniture list for each compared piece of furniture makes the comparison quadratic: 582 ms instead of 79 ms at 39,902 objects, 195 ms instead of 22 ms for 10,000 moved pieces of furniture. An index table built once per pass brings the cost back to O(furniture) per batch: 2 ms at 31,000 pieces of furniture, 12 ms at 104,000.
+9. **Arrival creates objects one by one, and each addition costs O(n)** (read, measured). `Home.addPieceOfFurniture` and its siblings copy the whole list on each addition (`model/Home.java:818`, 1009, 1069…). Without views, it is negligible: 39 ms for 9,390 objects, 1.2 s for 93,900. With SH3D's views, re-adding one by one the 3,335 top-level pieces of furniture of the 6,650-object home takes 3.2 s, plus 1 s of EDT updates.
 
-**Réponse** : rien ne cède côté synchronisation avant que SH3D lui-même ne cède. À 640 Mio, SH3D cède vers 7 000 à 10 000 objets pour une maison du type `AlpsHotel` : c'est le tas pour l'ouverture, et le tri du tableau des meubles pour les déplacements de masse. Il cède aussi bien chez l'hôte que chez un invité, avec ou sans plugin. La conception n'a pas à changer. Trois précisions d'implémentation suffisent (§5) : index du conteneur calculé une fois par passe, application groupée des salves en attente chez le récepteur, et option d'arrivée sur un `Home` construit avant d'être montré.
+**Answer**: nothing gives way on the synchronization side before SH3D itself gives way. At 640 MiB, SH3D gives way around 7,000 to 10,000 objects for an `AlpsHotel`-type home: the heap for opening, and the furniture table sort for mass moves. It gives way on the host as well as on a guest, with or without the plugin. The design does not need to change. Three implementation clarifications are enough (§5): container index computed once per pass, grouped application of pending batches at the receiver, and an arrival option on a `Home` built before being shown.
 
 ---
 
-## 1. Ce que fait SH3D (lu)
+## 1. What SH3D does (read)
 
-- **Ids** : `HomeObject.createId` renvoie `prefix + "-" + UUID.randomUUID()` (`model/HomeObject.java:61-62`). Le préfixe dépend de la classe (`pieceOfFurniture`, `light`, `doorOrWindow`, `label`…, constructeurs des classes du modèle). Un id de meuble fait 53 caractères (`pieceOfFurniture-` + 36). Dans la galerie, la moyenne va de 43 à 51 caractères (mesuré).
-- **Listes du `Home` recopiées à chaque ajout et à chaque suppression** : `this.furniture = new ArrayList<HomePieceOfFurniture>(this.furniture)` (`model/Home.java:818`, 864). Il en va de même pour les pièces (1009, 1030), les murs (1069, 1099), les polylignes (1156, 1178), les cotes (1218, 1240), les textes (1280, 1301) et les niveaux (650, 727). Ajouter n objets un à un coûte donc O(n²) copies de références. À l'ouverture d'un fichier, SH3D ne passe pas par là : la désérialisation remplit les listes directement.
-- **Le tableau des meubles retrie tout à chaque changement de propriété d'un meuble** : le `changeListener` de `swing/FurnitureTable.java:698-706`, posé sur chaque meuble et chaque enfant de groupe (l. 708-715), appelle `filterAndSortFurniture()` puis `updateTableSelectedFurniture`. Un `setX` sur un meuble coûte donc O(M log M), M étant le nombre de meubles de la maison.
-- **Déplacement d'une sélection** : `PlanController.moveItems` (`viewcontroller/PlanController.java:6008-6036`) appelle `item.move(dx, dy)` objet par objet. Chaque meuble émet donc ses événements `X` et `Y` séparément, et SH3D paie le tri du tableau pour chacun. Une porte liée à un mur voit en plus son `boundToWall` recalculé (l. 6025-6032). Le banc l'a constaté : le groupe « liée au mur » change aussi dans la salve (mesuré).
+- **Ids**: `HomeObject.createId` returns `prefix + "-" + UUID.randomUUID()` (`model/HomeObject.java:61-62`). The prefix depends on the class (`pieceOfFurniture`, `light`, `doorOrWindow`, `label`…, constructors of the model classes). A piece of furniture's id is 53 characters (`pieceOfFurniture-` + 36). In the gallery, the average ranges from 43 to 51 characters (measured).
+- **`Home` lists copied on each addition and each deletion**: `this.furniture = new ArrayList<HomePieceOfFurniture>(this.furniture)` (`model/Home.java:818`, 864). The same goes for rooms (1009, 1030), walls (1069, 1099), polylines (1156, 1178), dimension lines (1218, 1240), labels (1280, 1301) and levels (650, 727). Adding n objects one by one therefore costs O(n²) reference copies. When opening a file, SH3D does not go through this path: deserialization fills the lists directly.
+- **The furniture table resorts everything on each property change of a piece of furniture**: the `changeListener` of `swing/FurnitureTable.java:698-706`, set on each piece of furniture and each group child (l. 708-715), calls `filterAndSortFurniture()` then `updateTableSelectedFurniture`. A `setX` on a piece of furniture therefore costs O(M log M), M being the number of pieces of furniture in the home.
+- **Moving a selection**: `PlanController.moveItems` (`viewcontroller/PlanController.java:6008-6036`) calls `item.move(dx, dy)` object by object. Each piece of furniture therefore emits its `X` and `Y` events separately, and SH3D pays the table sort for each. A door bound to a wall also has its `boundToWall` recomputed (l. 6025-6032). The bench observed it: the "bound to wall" group also changes in the batch (measured).
 
-## 2. Méthode
+## 2. Method
 
-### 2.1 Codec approché (jetable)
+### 2.1 Approximate codec (throwaway)
 
-Le banc lit chaque maison par `HomeFileRecorder.readHome`, sans interface. Il encode ensuite chaque objet avec un `DataOutputStream`, piloté par la table de propriétés recopiée ligne à ligne :
-- une création porte une étiquette de classe, l'id, les champs fixés à la création (meubles), les ids des enfants (groupes), puis tous les groupes ;
-- un groupe porte ses propriétés dans l'ordre de la table, lues par leur getter. Valeurs primitives brutes ; objets avec un octet de présence ; `String` en `writeUTF` ; énumérations sur un octet ; contenus sur 20 octets (SHA-1) ; objets du modèle par id ; motif de mur par nom. Les objets valeur (`HomeTexture`, `HomeMaterial`, `TextStyle`, `Camera`…) sont parcourus par leurs getters, dans l'ordre alphabétique ;
-- les propriétés personnalisées valent un groupe chacune ;
-- le `Home` (4 groupes), `HomeEnvironment` et `Compass` sont inclus.
+The bench reads each home through `HomeFileRecorder.readHome`, without the UI. It then encodes each object with a `DataOutputStream`, driven by the property table copied row by row:
+- a creation carries a class tag, the id, the fields fixed at creation (furniture), the children's ids (groups), then all groups;
+- a group carries its properties in the table's order, read through their getter. Primitive values raw; objects with a presence byte; `String` as `writeUTF`; enums on one byte; contents on 20 bytes (SHA-1); model objects by id; wall pattern by name. Value objects (`HomeTexture`, `HomeMaterial`, `TextStyle`, `Camera`…) are walked through their getters, in alphabetical order;
+- custom properties count as one group each;
+- the `Home` (4 groups), `HomeEnvironment` and `Compass` are included.
 
-Aucune valeur n'est tombée dans le cas « type inconnu » sur les 11 maisons (mesuré). Le format réel différera dans le détail, mais pas dans l'ordre de grandeur : ce sont les mêmes propriétés, avec les mêmes types (inféré).
+No value fell into the "unknown type" case across the 11 homes (measured). The real format will differ in detail, but not in order of magnitude: these are the same properties, with the same types (inferred).
 
-**Copie connue** : un `byte[]` par (objet, groupe), produit par ce même encodage. La comparaison est alors une égalité d'octets, et l'empreinte un SHA-1 des mêmes octets, ce qui est le choix le plus simple compatible avec l'ADR 0005 (« la même table que l'empreinte »). Une variante concaténée (un `byte[]` par objet) a été mesurée pour la mémoire seulement.
+**Known copy**: one `byte[]` per (object, group), produced by this same encoding. The comparison is then a byte equality, and the fingerprint a SHA-1 of the same bytes, which is the simplest choice compatible with ADR 0005 ("the same table as the fingerprint"). A concatenated variant (one `byte[]` per object) was measured for memory only.
 
-### 2.2 Maison synthétique
+### 2.2 Synthetic home
 
-`AlpsHotel`, la plus grande de la galerie, est empilée k fois. Chaque copie reçoit des niveaux dupliqués (`Level.duplicate`, élévation décalée) et tous les objets dupliqués par `Home.duplicate`, qui garde les jonctions de murs et les groupes. Les contenus (modèles, textures) sont partagés entre copies, comme dans une maison qui répète les mêmes meubles du catalogue. Une maison réelle de même taille avec plus de modèles distincts chargerait davantage la vue 3D : le seuil de SH3D serait plus bas, pas plus haut (inféré).
+`AlpsHotel`, the largest in the gallery, is stacked k times. Each copy receives duplicated levels (`Level.duplicate`, offset elevation) and all objects duplicated through `Home.duplicate`, which keeps wall junctions and groups. Contents (models, textures) are shared between copies, as in a home that repeats the same catalog furniture. A real home of the same size with more distinct models would load the 3D view more: SH3D's threshold would be lower, not higher (inferred).
 
-### 2.3 Deux bancs
+### 2.3 Two benches
 
-- **Banc sans interface** (`-Xmx640m`, `java.awt.headless=true`) : coûts du plugin seul. Le même `Home` joue l'émetteur et le récepteur.
-- **SH3D réel** : `SweetHome3D.jar` 7.6.1 lancé avec `-Xmx640m` (Corretto 17 ; le runtime jpackage de l'application n'a pas de lanceur `java`), la maison ouverte par `-open`, vues par défaut (plan, 3D, tableau des meubles). Un greffon jetable attend la fin du chargement, puis :
-  - relève le tas après `System.gc()` toutes les 10 s ;
-  - chronomètre dans l'EDT `setX` + `setY` sur n meubles de premier niveau (ni groupes ni portes et fenêtres), puis un `invokeAndWait` vide qui laisse passer les repeintes et mises à jour mises en file ;
-  - supprime puis réajoute un à un, dans une seule tâche de l'EDT, tous les meubles de premier niveau. C'est le substitut d'une arrivée.
+- **Headless bench** (`-Xmx640m`, `java.awt.headless=true`): costs of the plugin alone. The same `Home` plays sender and receiver.
+- **Real SH3D**: `SweetHome3D.jar` 7.6.1 launched with `-Xmx640m` (Corretto 17; the application's jpackage runtime has no `java` launcher), the home opened with `-open`, default views (plan, 3D, furniture table). A throwaway plugin waits for loading to end, then:
+  - records the heap after `System.gc()` every 10 s;
+  - times in the EDT `setX` + `setY` on n top-level pieces of furniture (neither groups nor doors and windows), then an empty `invokeAndWait` that lets queued repaints and updates go through;
+  - deletes then re-adds one by one, in a single EDT task, all top-level pieces of furniture. This is the stand-in for an arrival.
 
-## 3. Mesures
+## 3. Measurements
 
-### 3.1 Galerie (mesuré)
+### 3.1 Gallery (measured)
 
-Objets : niveaux, murs, pièces, polylignes, cotes, textes, meubles (enfants de groupes compris, portes, lumières, étagères et groupes inclus), plus `HomeEnvironment` et `Compass`.
+Objects: levels, walls, rooms, polylines, dimension lines, labels, furniture (group children included, doors, lights, shelves and groups included), plus `HomeEnvironment` and `Compass`.
 
-| Maison | Objets | Niveaux | Murs | Pièces | Meubles | Autres | État complet | Compressé (deflate 1) |
+| Home | Objects | Levels | Walls | Rooms | Furniture | Others | Full state | Compressed (deflate 1) |
 |---|---|---|---|---|---|---|---|---|
-| `AlpsHotel` | 1 332 | 4 | 232 | 40 | 1 037 | 17 | 522 Ko | 100 Ko |
-| `Georgia` | 682 | 3 | 138 | 30 | 509 | 0 | 304 Ko | 61 Ko |
-| `Blues` | 420 | 3 | 117 | 30 | 268 | 0 | 163 Ko | 36 Ko |
-| `bedroom` | 279 | 0 | 41 | 11 | 147 | 78 | 92 Ko | 20 Ko |
-| `House-based-on-a-factory` | 277 | 4 | 47 | 21 | 203 | 0 | 97 Ko | 24 Ko |
-| `Industrial_Loft` | 239 | 2 | 15 | 4 | 216 | 0 | 99 Ko | 22 Ko |
-| `first-floor` | 230 | 2 | 56 | 19 | 151 | 0 | 85 Ko | 22 Ko |
-| `Modern_Flat` | 191 | 0 | 21 | 6 | 162 | 0 | 60 Ko | 18 Ko |
-| `Modern_Office` | 155 | 0 | 7 | 1 | 145 | 0 | 60 Ko | 10 Ko |
-| `Loft_Apartment` | 145 | 2 | 17 | 4 | 120 | 0 | 55 Ko | 16 Ko |
-| `Small-flat-35mq` | 141 | 0 | 10 | 1 | 128 | 0 | 47 Ko | 14 Ko |
+| `AlpsHotel` | 1,332 | 4 | 232 | 40 | 1,037 | 17 | 522 KB | 100 KB |
+| `Georgia` | 682 | 3 | 138 | 30 | 509 | 0 | 304 KB | 61 KB |
+| `Blues` | 420 | 3 | 117 | 30 | 268 | 0 | 163 KB | 36 KB |
+| `bedroom` | 279 | 0 | 41 | 11 | 147 | 78 | 92 KB | 20 KB |
+| `House-based-on-a-factory` | 277 | 4 | 47 | 21 | 203 | 0 | 97 KB | 24 KB |
+| `Industrial_Loft` | 239 | 2 | 15 | 4 | 216 | 0 | 99 KB | 22 KB |
+| `first-floor` | 230 | 2 | 56 | 19 | 151 | 0 | 85 KB | 22 KB |
+| `Modern_Flat` | 191 | 0 | 21 | 6 | 162 | 0 | 60 KB | 18 KB |
+| `Modern_Office` | 155 | 0 | 7 | 1 | 145 | 0 | 60 KB | 10 KB |
+| `Loft_Apartment` | 145 | 2 | 17 | 4 | 120 | 0 | 55 KB | 16 KB |
+| `Small-flat-35mq` | 141 | 0 | 10 | 1 | 128 | 0 | 47 KB | 14 KB |
 
-- De 316 à 445 o par objet. L'id en représente une part notable : 43 à 51 caractères en moyenne, 53 au plus.
-- Caméras mémorisées : 0 à 9 par maison. Groupes de meubles : jusqu'à 110 (`AlpsHotel`).
-- `readHome` sans interface : 0,2 à 2,1 s par maison.
+- From 316 to 445 B per object. The id accounts for a notable share: 43 to 51 characters on average, 53 at most.
+- Stored cameras: 0 to 9 per home. Furniture groups: up to 110 (`AlpsHotel`).
+- Headless `readHome`: 0.2 to 2.1 s per home.
 
-### 3.2 Coûts du plugin sur la maison synthétique (mesuré, sans interface, 640 Mio)
+### 3.2 Plugin costs on the synthetic home (measured, headless, 640 MiB)
 
-| k | Objets | Meubles | Tas du modèle | État complet (compressé) | Encodage | Copie connue, `byte[]` par groupe | Copie connue, `byte[]` par objet | Comparaison complète | Empreinte sur le modèle (dont tri) | Empreinte sur la copie |
+| k | Objects | Furniture | Model heap | Full state (compressed) | Encoding | Known copy, `byte[]` per group | Known copy, `byte[]` per object | Full comparison | Fingerprint on the model (of which sort) | Fingerprint on the copy |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 1 | 1 332 | 1 037 | 3,0 Mio | 0,52 Mo (0,10) | 27 ms | 1,9 Mio | 0,4 Mio | 3,6 ms | 6,0 ms (0,4) | 2,6 ms |
-| 10 | 13 302 | 10 370 | 8,0 Mio | 5,8 Mo (1,05) | 136 ms | 14,4 Mio | ≈ 5 Mio (inféré : 4,5 Mio de charge) | 28 ms | 48 ms (3,5) | 22 ms |
-| 30 | 39 902 | 31 110 | 17,2 Mio | 17,6 Mo (3,2) | 400 ms | 43,2 Mio | 15,5 Mio | 79 ms | 150 ms (14) | 75 ms |
-| 100 | 133 002 | 103 700 | 49,2 Mio | 58,8 Mo (10,6) | 1 323 ms | 144,1 Mio | 51,4 Mio | 313 ms | 519 ms (62) | 277 ms |
+| 1 | 1,332 | 1,037 | 3.0 MiB | 0.52 MB (0.10) | 27 ms | 1.9 MiB | 0.4 MiB | 3.6 ms | 6.0 ms (0.4) | 2.6 ms |
+| 10 | 13,302 | 10,370 | 8.0 MiB | 5.8 MB (1.05) | 136 ms | 14.4 MiB | ≈ 5 MiB (inferred: 4.5 MiB of payload) | 28 ms | 48 ms (3.5) | 22 ms |
+| 30 | 39,902 | 31,110 | 17.2 MiB | 17.6 MB (3.2) | 400 ms | 43.2 MiB | 15.5 MiB | 79 ms | 150 ms (14) | 75 ms |
+| 100 | 133,002 | 103,700 | 49.2 MiB | 58.8 MB (10.6) | 1,323 ms | 144.1 MiB | 51.4 MiB | 313 ms | 519 ms (62) | 277 ms |
 
-- « Tas du modèle » : le `Home` sans vues ni géométrie 3D, contenus non chargés. La copie connue en `byte[]` par groupe pèse 2 à 3 fois le modèle : environ 27 tableaux par objet, chacun avec son en-tête. Concaténée, elle descend à 1 fois.
-- Toutes ces passes sont linéaires, à environ 2 µs par objet pour comparer et 4 µs pour l'empreinte relue (tri compris). L'empreinte sur la copie connue évite de réencoder.
-- Propriétés du `Home` (4 groupes, 4 caméras mémorisées) : 5 µs par salve, indépendamment de k.
+- "Model heap": the `Home` without views or 3D geometry, contents not loaded. The known copy as `byte[]` per group weighs 2 to 3 times the model: about 27 arrays per object, each with its header. Concatenated, it drops to 1 time.
+- All these passes are linear, at about 2 µs per object to compare and 4 µs for the re-read fingerprint (sort included). The fingerprint on the known copy avoids re-encoding.
+- `Home` properties (4 groups, 4 stored cameras): 5 µs per batch, independent of k.
 
-**Mouvement continu** (k = 100 ; mêmes chiffres à k = 30) : n meubles déplacés à chaque salve, médiane de 40 salves. L'émetteur détecte et encode tous les groupes de chaque objet touché. Le récepteur décode, applique `setX`/`setY`/`setAngle` et réencode la copie connue des objets touchés.
+**Continuous movement** (k = 100; same figures at k = 30): n pieces of furniture moved in each batch, median of 40 batches. The sender detects and encodes all groups of each touched object. The receiver decodes, applies `setX`/`setY`/`setAngle` and re-encodes the known copy of the touched objects.
 
-| n | Salve | Débit à 33 salves/s | Émetteur | Récepteur |
+| n | Batch | Throughput at 33 batches/s | Sender | Receiver |
 |---|---|---|---|---|
-| 100 | 6,6 Ko | 216 Kio/s | 0,25 ms | 0,38 ms |
-| 300 | 19,8 Ko | 643 Kio/s | 0,60 ms | 0,67 ms |
-| 1 000 | 65,8 Ko | 2,1 Mio/s | 2,1 ms | 2,2 ms |
-| 3 000 | 197 Ko | 6,3 Mio/s | 5,9 ms | 6,2 ms |
-| 10 000 | 658 Ko | 20,9 Mio/s | 19,7 ms | 21,2 ms |
-| 30 000 | 1,97 Mo | 62,7 Mio/s | 73 ms | 80 ms |
+| 100 | 6.6 KB | 216 KiB/s | 0.25 ms | 0.38 ms |
+| 300 | 19.8 KB | 643 KiB/s | 0.60 ms | 0.67 ms |
+| 1,000 | 65.8 KB | 2.1 MiB/s | 2.1 ms | 2.2 ms |
+| 3,000 | 197 KB | 6.3 MiB/s | 5.9 ms | 6.2 ms |
+| 10,000 | 658 KB | 20.9 MiB/s | 19.7 ms | 21.2 ms |
+| 30,000 | 1.97 MB | 62.7 MiB/s | 73 ms | 80 ms |
 
-Le plugin seul tiendrait la cadence de 30 ms jusqu'à environ 10 000 objets déplacés ensemble sur cette machine. Dans ces chiffres, l'index du conteneur est exclu de la comparaison (§3.4).
+The plugin alone would keep up with the 30 ms pace up to about 10,000 objects moved together on this machine. In these figures, the container index is excluded from the comparison (§3.4).
 
-### 3.3 SH3D réel, 640 Mio (mesuré)
+### 3.3 Real SH3D, 640 MiB (measured)
 
-| k | Objets | Tas après GC, au repos | Déplacer 100 meubles (setters / + vidage de l'EDT) | 300 | 1 000 | Supprimer les meubles de premier niveau | Les réajouter un à un (+ vidage) |
+| k | Objects | Heap after GC, at rest | Move 100 pieces of furniture (setters / + EDT drain) | 300 | 1,000 | Delete the top-level furniture | Re-add it one by one (+ drain) |
 |---|---|---|---|---|---|---|---|
-| 1 | 1 332 | 184 Mio | 62 / 109 ms | 177 / 222 ms | — (moins de 1 000 meubles déplaçables) | 667 en 445 ms | 234 ms (+ 372) |
-| 3 | 3 990 | 322–363 Mio | 193 / 219 ms | 586 / 612 ms | 1,98 / 2,15 s | 2 001 en 3,2 s | 1,35 s (+ 1,0) |
-| 5 | 6 650 | 381–431 Mio (pic de 506 au chargement) | 274 / 337 ms | 769 / 850 ms | 2,6 / 2,8 s | 3 335 en 6,4 s | 3,2 s (+ 1,0) |
-| 7 | 9 314 | 551–573 Mio | 476 / 538 ms | 1,45 / 1,60 s | **`OutOfMemoryError`** (EDT, `J3D-MasterControl`) | — | — |
-| 10 | 13 302 | 629–638 Mio | **`OutOfMemoryError`** au chargement (`J3D-RenderStructureUpdateThread`, EDT) | — | — | — | — |
+| 1 | 1,332 | 184 MiB | 62 / 109 ms | 177 / 222 ms | — (fewer than 1,000 movable pieces of furniture) | 667 in 445 ms | 234 ms (+ 372) |
+| 3 | 3,990 | 322–363 MiB | 193 / 219 ms | 586 / 612 ms | 1.98 / 2.15 s | 2,001 in 3.2 s | 1.35 s (+ 1.0) |
+| 5 | 6,650 | 381–431 MiB (peak of 506 at loading) | 274 / 337 ms | 769 / 850 ms | 2.6 / 2.8 s | 3,335 in 6.4 s | 3.2 s (+ 1.0) |
+| 7 | 9,314 | 551–573 MiB | 476 / 538 ms | 1.45 / 1.60 s | **`OutOfMemoryError`** (EDT, `J3D-MasterControl`) | — | — |
+| 10 | 13,302 | 629–638 MiB | **`OutOfMemoryError`** at loading (`J3D-RenderStructureUpdateThread`, EDT) | — | — | — | — |
 
-- Le coût d'un meuble déplacé croît avec la maison : 0,6 ms (k = 1), 1,9 ms (k = 3), 2,7 ms (k = 5), 4,8 ms (k = 7). C'est le tri complet du tableau à chaque événement (§1).
-- Le plugin ajoute 2 µs par objet (§3.2), soit 300 à 2 400 fois moins.
-- Pente du tas : environ 65 Mio par tranche de 1 332 objets, soit environ 50 Kio par objet avec la vue 3D (inféré). La copie connue en ajoute 1,1 Kio (0,4 concaténée).
+- The cost of a moved piece of furniture grows with the home: 0.6 ms (k = 1), 1.9 ms (k = 3), 2.7 ms (k = 5), 4.8 ms (k = 7). It is the full table sort on each event (§1).
+- The plugin adds 2 µs per object (§3.2), i.e. 300 to 2,400 times less.
+- Heap slope: about 65 MiB per slice of 1,332 objects, i.e. about 50 KiB per object with the 3D view (inferred). The known copy adds 1.1 KiB (0.4 concatenated).
 
-### 3.4 Index du groupe « conteneur » (mesuré)
+### 3.4 Index of the "container" group (measured)
 
-La table range dans le groupe « conteneur » le parent et l'**index** du meuble dans la liste de son parent. SH3D ne donne cet index que par `indexOf`, en O(n).
+The table puts in the "container" group the parent and the **index** of the piece of furniture in its parent's list. SH3D only gives this index through `indexOf`, in O(n).
 
-| Variante | Comparaison complète, 39 902 objets | 10 000 meubles déplacés, 39 902 objets | 100 meubles déplacés, 133 002 objets |
+| Variant | Full comparison, 39,902 objects | 10,000 pieces of furniture moved, 39,902 objects | 100 pieces of furniture moved, 133,002 objects |
 |---|---|---|---|
-| `indexOf` par meuble | 582 ms | 195 ms par salve | (non mesuré, quadratique) |
-| Table d'index construite une fois par passe | 79 ms | 25 ms par salve | 11,9 ms par salve |
-| Index exclu (parent seul) | 76 ms | 22 ms par salve | 0,25 ms par salve |
+| `indexOf` per piece of furniture | 582 ms | 195 ms per batch | (not measured, quadratic) |
+| Index table built once per pass | 79 ms | 25 ms per batch | 11.9 ms per batch |
+| Index excluded (parent only) | 76 ms | 22 ms per batch | 0.25 ms per batch |
 
-La table d'index coûte O(meubles) par salve : environ 2 ms à 31 000 meubles et 12 ms à 104 000. Elle ne se paie que si un meuble est touché.
+The index table costs O(furniture) per batch: about 2 ms at 31,000 pieces of furniture and 12 ms at 104,000. It is only paid if a piece of furniture is touched.
 
-## 4. Ce qui cède, par taille
+## 4. What gives way, by size
 
-| Mesure | 1 332 objets (galerie max) | ≈ 6 650 | ≈ 13 300 | Seuil où elle cède |
+| Measure | 1,332 objects (gallery max) | ≈ 6,650 | ≈ 13,300 | Threshold where it gives way |
 |---|---|---|---|---|
-| Tas de SH3D à 640 Mio | 184 Mio | 431 Mio | `OutOfMemoryError` | **entre 6 650 et 9 314 objets** (mesuré) |
-| Déplacement de masse dans SH3D | 0,6 ms/meuble | 2,7 ms/meuble | — | salve de 30 ms saturée au-delà d'environ 50 meubles (1 332 objets) ou 10 meubles (6 650) (mesuré, inféré) |
-| Copie connue (`byte[]` par groupe) | 1,9 Mio | ≈ 7 Mio | 14 Mio | rien avant SH3D (mesuré) |
-| État complet | 0,5 Mo | ≈ 2,9 Mo | 5,8 Mo | trame de 64 Mio vers 150 000 objets (inféré, 442 o/objet) |
-| Empreinte toutes les 10 s, dans l'EDT | 6 ms | ≈ 24 ms | 48 ms | 100 ms vers 25 000 objets sur cette machine (inféré) |
-| Comparaison complète (fusion) | 3,6 ms | ≈ 14 ms | 28 ms | rien avant SH3D |
-| Dépôt de 300 objets | 0,6 ms | 0,6 ms | 0,6 ms | jamais : ne dépend pas de la maison (sans `indexOf`) |
-| Réseau, mouvement continu | 66 o/meuble/salve | | | jamais le premier : SH3D limite la cadence (inféré) |
-| Arrivée (création un à un) | 0,6 s d'EDT | ≈ 4–6 s | — | gel de l'EDT, pas d'échec (inféré pour la maison entière) |
+| SH3D heap at 640 MiB | 184 MiB | 431 MiB | `OutOfMemoryError` | **between 6,650 and 9,314 objects** (measured) |
+| Mass move in SH3D | 0.6 ms/piece | 2.7 ms/piece | — | 30 ms batch saturated beyond about 50 pieces of furniture (1,332 objects) or 10 pieces (6,650) (measured, inferred) |
+| Known copy (`byte[]` per group) | 1.9 MiB | ≈ 7 MiB | 14 MiB | nothing before SH3D (measured) |
+| Full state | 0.5 MB | ≈ 2.9 MB | 5.8 MB | 64 MiB frame around 150,000 objects (inferred, 442 B/object) |
+| Fingerprint every 10 s, in the EDT | 6 ms | ≈ 24 ms | 48 ms | 100 ms around 25,000 objects on this machine (inferred) |
+| Full comparison (merge) | 3.6 ms | ≈ 14 ms | 28 ms | nothing before SH3D |
+| Dropping 300 objects | 0.6 ms | 0.6 ms | 0.6 ms | never: does not depend on the home (without `indexOf`) |
+| Network, continuous movement | 66 B/piece/batch | | | never first: SH3D limits the pace (inferred) |
+| Arrival (one-by-one creation) | 0.6 s of EDT | ≈ 4–6 s | — | EDT freeze, no failure (inferred for the whole home) |
 
-Les valeurs « ≈ » sont interpolées entre les mesures de §3.2 et §3.3 (inféré).
+The "≈" values are interpolated between the measurements of §3.2 and §3.3 (inferred).
 
-Le premier seuil est donc celui de SH3D. Avec 640 Mio, SH3D s'arrête vers 7 000 à 9 000 objets pour une maison de ce type, et les déplacements de masse y sont lents bien avant. Avec 2 Go (macOS, Windows et Linux 64 bits), la même pente donnerait environ 37 000 objets (inféré, non mesuré). L'empreinte y prendrait environ 140 ms toutes les 10 s sur cette machine : ce serait le premier coût du plugin à se voir.
+The first threshold is therefore SH3D's. With 640 MiB, SH3D stops around 7,000 to 9,000 objects for a home of this type, and mass moves are slow there well before. With 2 GB (64-bit macOS, Windows and Linux), the same slope would give about 37,000 objects (inferred, not measured). The fingerprint would then take about 140 ms every 10 s on this machine: it would be the first plugin cost to become visible.
 
-## 5. Ce qu'il faut changer
+## 5. What needs to change
 
-### 5.1 Rien dans les ADR ni dans le protocole
+### 5.1 Nothing in the ADRs or in the protocol
 
-L'état complet par le codec (ADR 0009), la copie connue et la comparaison (ADR 0005), l'empreinte toutes les 10 s et les salves de 30 ms (ticket 03) tiennent jusqu'au plafond de SH3D à 640 Mio, avec une marge d'au moins un ordre de grandeur (§4). Une maison qui atteint ce plafond fait céder SH3D chez l'hôte comme chez l'invité, plugin ou non. La conception n'y peut rien et n'a pas à y répondre.
+The full state through the codec (ADR 0009), the known copy and the comparison (ADR 0005), the fingerprint every 10 s and the 30 ms batches (ticket 03) hold up to SH3D's ceiling at 640 MiB, with a margin of at least one order of magnitude (§4). A home that reaches this ceiling makes SH3D give way on the host as on the guest, plugin or not. The design can do nothing about it and does not have to address it.
 
-### 5.2 Trois précisions d'implémentation
+### 5.2 Three implementation clarifications
 
-1. **Index du conteneur : une table par passe, jamais `indexOf` par meuble** (mesuré, §3.4). À construire paresseusement au premier meuble comparé d'une salve, d'une comparaison complète ou d'un état complet. L'empreinte n'en a pas besoin : la table de propriétés exclut déjà l'ordre de l'empreinte.
-2. **Le récepteur applique d'un bloc toutes les salves en attente** (inféré). Le fil de lecture accumule les salves reçues. La tâche de l'EDT prend toutes celles qui attendent et applique, dans l'ordre des `seq`, la dernière valeur par (objet, groupe), les créations et les suppressions. Elle traite ensuite les acquittements de chaque `seq`. Pourquoi : appliquer un meuble coûte à SH3D de 0,6 à 4,8 ms (§3.3). Un récepteur plus lent que l'émetteur prendrait du retard à chaque salve d'un déplacement de masse, jusqu'à ce que la file d'écriture bornée de l'hôte déborde et le coupe (ticket 03). Il passerait alors par une reconnexion, puis reprendrait du retard. Avec l'application groupée, le coût d'une tâche dépend du nombre d'objets déplacés, plus du retard accumulé. La même règle vaut chez l'hôte pour les salves d'un invité. Le ticket 03 parle déjà de garder « la dernière valeur par (objet, groupe) » à l'émission ; c'est la même règle à la réception.
-3. **Arrivée : option à mesurer, construire le `Home` avant de le montrer** (inféré). Appliquer l'état complet dans une fenêtre déjà ouverte déclenche les vues à chaque création : 3,2 s plus 1 s d'EDT pour les 3 335 meubles de premier niveau de la maison de 6 650 objets (§3.3). Sans vues, la même création prend moins de 40 ms (§3.2). Remplir un `Home` neuf, puis l'ouvrir dans sa fenêtre (`HomeApplication.addHome`), éviterait ce coût, comme le fait l'ouverture d'un fichier. Cela touche l'ordre « fenêtre, puis dialogue de progression » du ticket 09. Pour les maisons de la galerie, l'arrivée ne dure qu'environ 0,6 s : ce n'est à faire que si des maisons de plusieurs milliers d'objets comptent.
+1. **Container index: one table per pass, never `indexOf` per piece of furniture** (measured, §3.4). To be built lazily at the first piece of furniture compared in a batch, a full comparison or a full state. The fingerprint does not need it: the property table already excludes the order from the fingerprint.
+2. **The receiver applies all pending batches in one go** (inferred). The reading thread accumulates received batches. The EDT task takes all those waiting and applies, in `seq` order, the last value per (object, group), the creations and the deletions. It then processes the acknowledgements of each `seq`. Why: applying a piece of furniture costs SH3D 0.6 to 4.8 ms (§3.3). A receiver slower than the sender would fall further behind with each batch of a mass move, until the host's bounded write queue overflows and cuts it off (ticket 03). It would then go through a reconnection, then fall behind again. With grouped application, the cost of a task depends on the number of moved objects, no longer on the accumulated lag. The same rule applies on the host for a guest's batches. Ticket 03 already talks about keeping "the last value per (object, group)" when sending; it is the same rule on reception.
+3. **Arrival: option to measure, build the `Home` before showing it** (inferred). Applying the full state in an already open window triggers the views on each creation: 3.2 s plus 1 s of EDT for the 3,335 top-level pieces of furniture of the 6,650-object home (§3.3). Without views, the same creation takes less than 40 ms (§3.2). Filling a new `Home`, then opening it in its window (`HomeApplication.addHome`), would avoid this cost, as opening a file does. This affects the "window, then progress dialog" order of ticket 09. For the gallery homes, arrival only lasts about 0.6 s: only worth doing if homes of several thousand objects matter.
 
-### 5.3 Écarté
+### 5.3 Rejected
 
-| Option | Pourquoi non |
+| Option | Why not |
 |---|---|
-| Ids courts par session (alias numérique) dans les salves | Divise une salve de mouvement par 5 environ : l'UUID fait 55 o sur 66. Mais le réseau n'est jamais limitant, puisque SH3D impose sa cadence (§4). Coût : une table d'alias de plus dans le codec. |
-| Compresser les trames | L'état complet se compresse 5,5 fois, mais 5,8 Mo au plafond de SH3D ne justifient pas un second chemin. À rouvrir si des invités arrivent par Internet sur de grandes maisons. |
-| Empreinte incrémentale (hachage par objet tenu à jour, combinaison sans tri) | Coût en O(objets touchés) au lieu de O(maison). Mais l'empreinte relue sur le modèle détecte aussi les mutations silencieuses qu'aucun événement n'a marquées (ADR 0005). 48 ms toutes les 10 s au plafond de SH3D ne justifient pas d'y renoncer. Repli possible : l'empreinte sur la copie connue coûte moitié moins. |
-| Copie connue concaténée (un `byte[]` par objet) | 3 fois moins de mémoire, mais la comparaison par groupe doit alors découper. 14 Mio au plafond de SH3D ne le justifient pas. |
-| Découper l'état complet en plusieurs trames | La trame de 64 Mio n'est atteinte que vers 150 000 objets. |
+| Short per-session ids (numeric alias) in batches | Divides a movement batch by about 5: the UUID takes 55 B out of 66. But the network is never the limit, since SH3D imposes its pace (§4). Cost: one more alias table in the codec. |
+| Compressing frames | The full state compresses 5.5 times, but 5.8 MB at SH3D's ceiling does not justify a second path. To reopen if guests arrive over the Internet on large homes. |
+| Incremental fingerprint (per-object hash kept up to date, combination without sorting) | Cost in O(touched objects) instead of O(home). But the fingerprint re-read from the model also detects silent mutations that no event marked (ADR 0005). 48 ms every 10 s at SH3D's ceiling does not justify giving that up. Possible fallback: the fingerprint on the known copy costs half as much. |
+| Concatenated known copy (one `byte[]` per object) | 3 times less memory, but the per-group comparison must then slice. 14 MiB at SH3D's ceiling does not justify it. |
+| Splitting the full state into several frames | The 64 MiB frame is only reached around 150,000 objects. |
 
-## 6. Risques résiduels et questions ouvertes
+## 6. Residual risks and open questions
 
-- **Java 8 et Windows 32 bits non exécutés.** Sous Java 8 32 bits, les références font 4 octets et les en-têtes 8, contre 4 et 12 ici : les objets sont plutôt plus petits, mais le seuil reste du même ordre (inféré). Les durées viennent d'un M2 Max : sur une machine modeste, le seuil de saturation des salves (§4) baisse d'autant, et celui de l'empreinte aussi.
-- **Maison synthétique à contenus partagés.** Une maison réelle avec beaucoup de modèles distincts charge plus la vue 3D par objet. Le plafond de SH3D serait plus bas, et la conclusion (SH3D cède d'abord) d'autant plus vraie (inféré).
-- **Vues mesurées : celles par défaut.** Un tableau des meubles trié ou filtré, plusieurs niveaux visibles ou la vue virtuelle changent le coût des événements. Non exploré.
-- **Murs et pièces en mouvement** : non mesurés dans SH3D réel. `moveItems` traite les jonctions de murs (§1), et le plan recalcule ses zones (`resetAreaCache`). C'est probablement plus cher qu'un meuble par objet, mais sans le tri du tableau (inféré).
-- **Maisons réelles de plusieurs milliers d'objets** : aucune dans la galerie (1 332 au plus), et les maisons d'utilisateurs n'ont pas été relevées. La taille réaliste maximale reste une hypothèse : un immeuble de 20 niveaux du type `AlpsHotel` fait environ 6 650 objets.
-- **Prévenir un invité dont le tas ne suffira pas ?** L'état complet annonce le nombre d'objets et l'invité connaît son `Runtime.maxMemory()`. Mais le coût en tas par objet dépend des modèles (inféré, §2.2) : pas de seuil fiable. Question pour le ticket 17 (UX de session) si le cas se présente.
+- **Java 8 and 32-bit Windows not executed.** On 32-bit Java 8, references are 4 bytes and headers 8, versus 4 and 12 here: objects are rather smaller, but the threshold stays of the same order (inferred). The durations come from an M2 Max: on a modest machine, the batch saturation threshold (§4) drops accordingly, and so does the fingerprint's.
+- **Synthetic home with shared contents.** A real home with many distinct models loads the 3D view more per object. SH3D's ceiling would be lower, and the conclusion (SH3D gives way first) all the more true (inferred).
+- **Views measured: the default ones.** A sorted or filtered furniture table, several visible levels or the virtual visit view change the cost of events. Not explored.
+- **Walls and rooms in motion**: not measured in real SH3D. `moveItems` handles wall junctions (§1), and the plan recomputes its areas (`resetAreaCache`). It is probably more expensive than a piece of furniture per object, but without the table sort (inferred).
+- **Real homes of several thousand objects**: none in the gallery (1,332 at most), and users' homes were not surveyed. The maximum realistic size remains an assumption: a 20-level building of the `AlpsHotel` type is about 6,650 objects.
+- **Warn a guest whose heap will not be enough?** The full state announces the number of objects and the guest knows its `Runtime.maxMemory()`. But the heap cost per object depends on the models (inferred, §2.2): no reliable threshold. Question for ticket 17 (session UX) if the case arises.

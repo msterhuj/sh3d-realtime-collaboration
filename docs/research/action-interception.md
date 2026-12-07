@@ -1,78 +1,78 @@
-# Intercepter les actions d'annulation et d'enregistrement
+# Intercepting the undo and save actions
 
-Recherche du 2026-12-06 pour le ticket `19-interception-actions`. Question : sans réflexion, comment un plugin exécute-t-il son code juste avant et juste après chaque annulation et chaque rétablissement, quelle que soit l'origine (Ctrl+Z, menu, barre d'outils, menu contextuel), sous Windows, Linux et macOS ? Le même moyen couvre-t-il `SAVE*` et la fermeture avec « Enregistrer » ?
+Research of 2026-12-06 for ticket `19-action-interception`. Question: without reflection, how does a plugin run its code right before and right after each undo and each redo, whatever the origin (Ctrl+Z, menu, toolbar, context menu), on Windows, Linux and macOS? Does the same means cover `SAVE*` and closing with "Save"?
 
-Sources :
-- archive officielle `SweetHome3D-7.6.1-src.zip` (SourceForge, SHA-256 `b82de760…beee6`). Chemins relatifs à `src/com/eteks/sweethome3d/`, numéros de ligne de 7.6.1 ;
-- archive 7.5 (`SweetHome3D-7.5-src`, SHA-256 `735ce7c7…12c6d`) : `ResourceAction`, `ControllerAction`, `HomeController`, `HomeView`, `HomeFramePane`, `MacOSXConfiguration`, `Plugin`, `PluginManager`, `HomePluginController`, `Home`, `ThreadedTaskController`, `ThreadedTaskPanel` identiques à 7.6.1 hormis l'en-tête de copyright (diff). `HomePane` ne diffère que par le bouton SourceForge de la barre d'outils (import ligne 216, deux lignes en 2641-2642) : en 7.5, ôter 1 aux numéros cités entre 216 et 2641, 3 au-delà ;
-- sources Swing/AWT de Corretto 17.0.9 (`java.desktop`), pour `AbstractButton`, `Component` et `com.apple.laf.ScreenMenuItem`.
+Sources:
+- official archive `SweetHome3D-7.6.1-src.zip` (SourceForge, SHA-256 `b82de760…beee6`). Paths relative to `src/com/eteks/sweethome3d/`, line numbers from 7.6.1;
+- 7.5 archive (`SweetHome3D-7.5-src`, SHA-256 `735ce7c7…12c6d`): `ResourceAction`, `ControllerAction`, `HomeController`, `HomeView`, `HomeFramePane`, `MacOSXConfiguration`, `Plugin`, `PluginManager`, `HomePluginController`, `Home`, `ThreadedTaskController`, `ThreadedTaskPanel` identical to 7.6.1 except for the copyright header (diff). `HomePane` only differs by the SourceForge toolbar button (import line 216, two lines at 2641-2642): in 7.5, subtract 1 from the line numbers cited between 216 and 2641, 3 beyond;
+- Swing/AWT sources of Corretto 17.0.9 (`java.desktop`), for `AbstractButton`, `Component` and `com.apple.laf.ScreenMenuItem`.
 
-Étiquettes : **mesuré** = exécuté ici ; **lu** = lu dans la source citée ; **inféré** = conclusion tirée de la lecture, non exécutée. Environnement des mesures : macOS arm64, Corretto 17.0.9 (le JRE embarqué, Java 15.0.2, n'a pas de lanceur), jars de `SweetHome3D-7.5-macosx.dmg` et `SweetHome3D-7.6.1-macosx.dmg` officiels, `com.eteks.sweethome3d.no3D=true`, dossiers de préférences et de plugins isolés, plugin de test `.sh3p` jetable. Deux modes : Aqua avec barre de menus de l'écran (défaut macOS) et Metal sans barre de menus de l'écran, qui reproduit le câblage Swing de Windows et Linux (ces systèmes n'ont pas été mesurés eux-mêmes).
+Labels: **measured** = executed here; **read** = read in the cited source; **inferred** = conclusion drawn from reading, not executed. Measurement environment: macOS arm64, Corretto 17.0.9 (the embedded JRE, Java 15.0.2, has no launcher), jars from the official `SweetHome3D-7.5-macosx.dmg` and `SweetHome3D-7.6.1-macosx.dmg`, `com.eteks.sweethome3d.no3D=true`, isolated preferences and plugins folders, throwaway `.sh3p` test plugin. Two modes: Aqua with the screen menu bar (macOS default) and Metal without the screen menu bar, which reproduces the Swing wiring of Windows and Linux (those systems were not measured themselves).
 
-## Résumé
+## Summary
 
-1. **Le plugin naît avant les menus, mais sans accès à la fenêtre** (mesuré, lu). `init()` s'exécute dans le constructeur de `HomePane`, après le remplissage de l'`ActionMap` et avant la barre de menus, la barre d'outils et les menus contextuels. Le plugin n'a alors aucune référence au `HomePane` : `getHomeController().getView()` en construirait un second. Remplacer les actions avant la construction des menus est donc impossible sans réflexion.
-2. **Toutes les origines figent l'instance d'action à leur construction** (lu, mesuré). Menu, barre d'outils, menus contextuels du plan et de la liste des meubles enveloppent l'action prise dans l'`ActionMap` dans un décorateur `ResourceAction`. Ctrl+Z passe par l'accélérateur de l'élément du menu ; sous macOS, la barre de menus de l'écran rappelle `doClick` sur ce même élément. Remplacer seulement l'entrée de l'`ActionMap` n'atteint aucune de ces origines (mesuré : l'annulation passe, l'enveloppe n'est pas appelée).
-3. **Mécanisme recommandé : réaiguiller les actions après la construction** (mesuré). Dans un `EventQueue.invokeLater` lancé depuis `init()` :
-   - remplacer dans l'`ActionMap` `UNDO`, `REDO`, `SAVE`, `SAVE_AS`, `SAVE_AND_COMPRESS` et `CLOSE` par une action qui délègue tout à l'originale et encadre `actionPerformed` ;
-   - parcourir la barre de menus de la fenêtre, ses composants et leurs menus contextuels, puis rebrancher chaque bouton dont l'action porte la marque posée sur l'originale (`setAction` avec un décorateur du même type autour de l'enveloppe).
+1. **The plugin is born before the menus, but without access to the window** (measured, read). `init()` runs in the `HomePane` constructor, after the `ActionMap` is filled and before the menu bar, the toolbar and the context menus. The plugin then has no reference to the `HomePane`: `getHomeController().getView()` would build a second one. Replacing the actions before the menus are built is therefore impossible without reflection.
+2. **All origins freeze the action instance when they are built** (read, measured). Menu, toolbar, and the context menus of the plan and of the furniture list wrap the action taken from the `ActionMap` in a `ResourceAction` decorator. Ctrl+Z goes through the menu item's accelerator; on macOS, the screen menu bar calls `doClick` on that same item. Replacing only the `ActionMap` entry reaches none of these origins (measured: the undo goes through, the wrapper is not called).
+3. **Recommended mechanism: rewire the actions after construction** (measured). In an `EventQueue.invokeLater` launched from `init()`:
+   - replace `UNDO`, `REDO`, `SAVE`, `SAVE_AS`, `SAVE_AND_COMPRESS` and `CLOSE` in the `ActionMap` with an action that delegates everything to the original and wraps `actionPerformed`;
+   - walk the window's menu bar, its components and their context menus, then rewire each button whose action carries the mark placed on the original (`setAction` with a decorator of the same type around the wrapper).
 
-   Mesuré en 7.5 et en 7.6.1, dans les deux modes : menu, bouton de barre d'outils, deux menus contextuels, Cmd+Z sur le plan et recherche dans l'`ActionMap` passent chacun une fois par « avant → annulation → après ». Les noms (« Annuler … ») et l'état activé suivent. Aucune réflexion : `HomePane`, `ResourceAction.MenuItemAction`, `PopupMenuItemAction` et `ToolBarAction` sont publiques.
-4. **Les origines construites plus tard lisent déjà l'enveloppe** (lu, inféré). La vue 3D détachée relit l'`ActionMap` : la fenêtre séparée partage l'`ActionMap` et associe ses raccourcis à ses clés, et sous macOS multi-écran, une barre de menus neuve est construite au détachement. Le détachement à l'ouverture attend 500 ms, donc après le `invokeLater` du plugin.
-5. **Aucune autre voie publique ne donne « avant » et « après »** (lu). Les écouteurs `UndoableEditListener` ne voient que les ajouts d'edits, pas les annulations. `HomeController` ne publie aucun événement d'annulation. Un `AWTEventListener` ne voit pas les `ActionEvent` des boutons. Un `EventQueue` poussé encadre tous les événements sans savoir lesquels annulent. Détail au §5.
-6. **Enregistrement** (lu, mesuré). `SAVE`, `SAVE_AS` et `SAVE_AND_COMPRESS` passent par le même réaiguillage. `SAVE_AS_AND_COMPRESS` n'existe pas : ni `ActionType`, ni appelant de `saveAsAndCompress()`. Le clone de la maison a lieu dans l'appel de l'action, avant « après », et l'écriture se poursuit hors EDT (mesuré : `MODIFIED true→false` arrive après « après »). Noter le dernier `seq` distant appliqué dans « après » donne donc la coupure exacte du fichier. La fermeture avec « Enregistrer » passe par `close()` : couverte via `CLOSE` (menu, Ctrl+W), mais pas via la case de fermeture ni via « Quitter » de macOS, qui appellent `close()` directement. Pour ces deux voies, la règle du §6 reste prudente : la maison est redéclarée modifiée, ou la fenêtre se ferme.
-7. **ADR 0006** : la décision tient. Une précision est à ajouter : l'enveloppe est posée par réaiguillage, différé après la construction de la fenêtre. « Avant » envoie la salve locale en attente, pour que la comparaison d'« après » ne voie que les effets de l'annulation. Le nombre d'origines rebranchées doit être vérifié à chaque version de SH3D (§3).
+   Measured in 7.5 and 7.6.1, in both modes: menu, toolbar button, two context menus, Cmd+Z on the plan and lookup in the `ActionMap` each go once through "before → undo → after". The names ("Undo …") and the enabled state follow. No reflection: `HomePane`, `ResourceAction.MenuItemAction`, `PopupMenuItemAction` and `ToolBarAction` are public.
+4. **Origins built later already read the wrapper** (read, inferred). The detached 3D view re-reads the `ActionMap`: the separate window shares the `ActionMap` and binds its shortcuts to its keys, and on macOS multi-screen, a new menu bar is built on detaching. Detaching at opening waits 500 ms, so after the plugin's `invokeLater`.
+5. **No other public path gives "before" and "after"** (read). `UndoableEditListener` listeners only see edit additions, not undos. `HomeController` publishes no undo event. An `AWTEventListener` does not see buttons' `ActionEvent`s. A pushed `EventQueue` wraps all events without knowing which ones undo. Details in §5.
+6. **Saving** (read, measured). `SAVE`, `SAVE_AS` and `SAVE_AND_COMPRESS` go through the same rewiring. `SAVE_AS_AND_COMPRESS` does not exist: neither an `ActionType` nor a caller of `saveAsAndCompress()`. The home is cloned within the action call, before "after", and the write continues off the EDT (measured: `MODIFIED true→false` arrives after "after"). Recording the last remote `seq` applied in "after" therefore gives the exact cut of the file. Closing with "Save" goes through `close()`: covered via `CLOSE` (menu, Ctrl+W), but not via the close box nor via macOS "Quit", which call `close()` directly. For these two paths, the rule of §6 stays cautious: the home is declared modified again, or the window closes.
+7. **ADR 0006**: the decision holds. One clarification is to be added: the wrapper is installed by rewiring, deferred until after the window is built. "Before" sends the pending local batch, so that the comparison in "after" only sees the effects of the undo. The number of rewired origins must be checked for each SH3D version (§3).
 
 ---
 
-## 1. Cycle de vie du plugin et de la fenêtre (mesuré, lu)
+## 1. Lifecycle of the plugin and of the window (measured, read)
 
-Ordre du constructeur `HomePane(Home, UserPreferences, HomeController)` (`swing/HomePane.java:271-313`) :
+Order of the `HomePane(Home, UserPreferences, HomeController)` constructor (`swing/HomePane.java:271-313`):
 
-| Étape | Ligne | Effet |
+| Step | Line | Effect |
 |---|---|---|
-| `createActions` | 282 | `ControllerAction` de chaque `ActionType` mise dans l'`ActionMap` (`createAction`, `:596-608`) ; `UNDO`/`REDO` en 336-337, `CLOSE`/`SAVE*` en 325-328 |
-| `createPluginActions(getPlugins())` | 284-286 | instanciation des plugins, `init()`, `getActions()` (`:705-715`) |
+| `createActions` | 282 | `ControllerAction` of each `ActionType` put in the `ActionMap` (`createAction`, `:596-608`); `UNDO`/`REDO` at 336-337, `CLOSE`/`SAVE*` at 325-328 |
+| `createPluginActions(getPlugins())` | 284-286 | plugin instantiation, `init()`, `getActions()` (`:705-715`) |
 | `createMenuBar`, `setJMenuBar` | 295-296 | menus |
-| `createToolBar` | 299 | barre d'outils |
-| `createMainPane` | 300 | vues et menus contextuels (`:3192-3216` meubles, `:3328-3440` plan) |
+| `createToolBar` | 299 | toolbar |
+| `createMainPane` | 300 | views and context menus (`:3192-3216` furniture, `:3328-3440` plan) |
 
-Pile mesurée dans `init()` (7.5 et 7.6.1) : `PluginManager.getPlugins < HomePluginController.getPlugins < HomePane.<init> < SwingViewFactory.createHomeView < HomeController.getView < HomeFramePane.<init> < HomeFrameController.displayView < … HomeApplication.addHome`.
+Stack measured in `init()` (7.5 and 7.6.1): `PluginManager.getPlugins < HomePluginController.getPlugins < HomePane.<init> < SwingViewFactory.createHomeView < HomeController.getView < HomeFramePane.<init> < HomeFrameController.displayView < … HomeApplication.addHome`.
 
-- `HomeController.getView()` n'affecte `homeView` qu'au retour de `createHomeView` (`viewcontroller/HomeController.java:373-376`). Pendant `init()`, l'appeler créerait un second `HomePane` (lu, déjà noté dans `sh3d-plugin-api.md`).
-- `HomeFramePane` déplace la barre de menus du `HomePane` vers sa propre racine, sur tous les systèmes (`HomeFramePane.java:136-140`). La fenêtre est rendue visible dans le même événement (`:145`).
-- Mesuré au premier `invokeLater` lancé depuis `init()` : `homePane.getJMenuBar() == null`, la fenêtre (`JFrameWithRootPane`) est visible et porte la barre de menus.
+- `HomeController.getView()` only assigns `homeView` when `createHomeView` returns (`viewcontroller/HomeController.java:373-376`). During `init()`, calling it would create a second `HomePane` (read, already noted in `sh3d-plugin-api.md`).
+- `HomeFramePane` moves the `HomePane`'s menu bar to its own root, on all systems (`HomeFramePane.java:136-140`). The window is made visible in the same event (`:145`).
+- Measured at the first `invokeLater` launched from `init()`: `homePane.getJMenuBar() == null`, the window (`JFrameWithRootPane`) is visible and carries the menu bar.
 
-## 2. Comment chaque origine atteint l'action
+## 2. How each origin reaches the action
 
-| Origine | Construction | Instance appelée | Source |
+| Origin | Construction | Instance called | Source |
 |---|---|---|---|
-| Menu Édition / Fichier | `addActionToMenu` : `new MenuItemAction(getActionMap().get(type))` | décorateur figé sur l'action d'origine | `HomePane.java:1405-1413`, `ResourceAction.java:243-301, 306` |
-| Barre d'outils (`SAVE`, `UNDO`, `REDO`) | `new JButton(new ToolBarAction(action))` | idem | `HomePane.java:2571, 2578-2579, 2694-2722` |
-| Menus contextuels du plan et des meubles | `new PopupMenuItemAction(action)` | idem | `HomePane.java:1462-1469, 3193-3194, 3329-3330` |
-| Ctrl+Z, Ctrl+S, Ctrl+W | accélérateur de l'élément du menu (liaison clavier de la `JMenuBar`) | l'action de l'élément du menu | mesuré (Cmd+Z envoyé au plan) |
-| Barre de menus de l'écran (macOS) | `ScreenMenuItem.actionPerformed` → `fMenuItem.doClick(0)` | l'action de l'élément du menu | `com/apple/laf/ScreenMenuItem.java:128-129` (JDK 17) |
-| Vue 3D détachée, `JDialog` | `setActionMap(actionMap)` + raccourcis vers les clés `ActionType` (`CLOSE` exclu) | recherche dans l'`ActionMap` à chaque frappe | `HomePane.java:4167-4182` |
-| Vue 3D détachée, `JFrame` (macOS multi-écran) | `createMenuBar` appelé au détachement | décorateur de l'entrée courante de l'`ActionMap` | `HomePane.java:4146` |
+| Edit / File menu | `addActionToMenu`: `new MenuItemAction(getActionMap().get(type))` | decorator frozen on the original action | `HomePane.java:1405-1413`, `ResourceAction.java:243-301, 306` |
+| Toolbar (`SAVE`, `UNDO`, `REDO`) | `new JButton(new ToolBarAction(action))` | same | `HomePane.java:2571, 2578-2579, 2694-2722` |
+| Context menus of the plan and of the furniture | `new PopupMenuItemAction(action)` | same | `HomePane.java:1462-1469, 3193-3194, 3329-3330` |
+| Ctrl+Z, Ctrl+S, Ctrl+W | accelerator of the menu item (key binding of the `JMenuBar`) | the menu item's action | measured (Cmd+Z sent to the plan) |
+| Screen menu bar (macOS) | `ScreenMenuItem.actionPerformed` → `fMenuItem.doClick(0)` | the menu item's action | `com/apple/laf/ScreenMenuItem.java:128-129` (JDK 17) |
+| Detached 3D view, `JDialog` | `setActionMap(actionMap)` + shortcuts to the `ActionType` keys (`CLOSE` excluded) | lookup in the `ActionMap` on each keystroke | `HomePane.java:4167-4182` |
+| Detached 3D view, `JFrame` (macOS multi-screen) | `createMenuBar` called on detaching | decorator of the current `ActionMap` entry | `HomePane.java:4146` |
 
-- Le décorateur garde l'action reçue dans un champ privé, et son `actionPerformed` est `final` (`ResourceAction.java:243-273`). Il transmet en revanche `getValue`, `putValue` et `setEnabled` à l'action décorée (`:278-296`) (lu).
-- `ControllerAction.actionPerformed` appelle `HomeController.undo()` par `Method.invoke` (`swing/ControllerAction.java:123-126`). `undo()` et `redo()` ne sont appelés que par ces actions (`modified-after-undo.md` §1) (lu).
-- `HomePane.setEnabled` et `setUndoRedoName` relisent l'`ActionMap` à chaque appel (`HomePane.java:2726-2769`). Une enveloppe placée dans l'`ActionMap` reçoit donc les mises à jour de nom et d'état, et doit les transmettre (lu, mesuré).
-- Les menus contextuels ne sont construits qu'une fois. Les seuls menus reconstruits ensuite sont « Ouvrir récent » et les tris et colonnes des meubles, qui ne contiennent pas ces actions (lu).
+- The decorator keeps the received action in a private field, and its `actionPerformed` is `final` (`ResourceAction.java:243-273`). It does however forward `getValue`, `putValue` and `setEnabled` to the decorated action (`:278-296`) (read).
+- `ControllerAction.actionPerformed` calls `HomeController.undo()` through `Method.invoke` (`swing/ControllerAction.java:123-126`). `undo()` and `redo()` are only called by these actions (`modified-after-undo.md` §1) (read).
+- `HomePane.setEnabled` and `setUndoRedoName` re-read the `ActionMap` on each call (`HomePane.java:2726-2769`). A wrapper placed in the `ActionMap` therefore receives the name and state updates, and must forward them (read, measured).
+- The context menus are built only once. The only menus rebuilt later are "Open recent" and the furniture sorts and columns, which do not contain these actions (read).
 
-## 3. Mécanisme recommandé : réaiguillage différé
+## 3. Recommended mechanism: deferred rewiring
 
-Esquisse (inféré de la mesure, sur l'EDT) :
+Sketch (inferred from the measurement, on the EDT):
 
 ```java
-// dans init()
+// in init()
 EventQueue.invokeLater(() -> {
   HomePane pane = (HomePane) getHomeController().getView();
   ActionMap map = pane.getActionMap();
   for (ActionType t : EnumSet.of(UNDO, REDO, SAVE, SAVE_AS, SAVE_AND_COMPRESS, CLOSE)) {
     Action original = map.get(t);
-    original.putValue(MARK, t);              // lisible à travers les décorateurs
-    map.put(t, new Intercepted(t, original)); // délègue tout, encadre actionPerformed (try/finally)
+    original.putValue(MARK, t);              // readable through the decorators
+    map.put(t, new Intercepted(t, original)); // delegates everything, wraps actionPerformed (try/finally)
   }
   Window w = SwingUtilities.getWindowAncestor(pane);
   walk(((RootPaneContainer) w).getRootPane().getJMenuBar());
@@ -87,7 +87,7 @@ void walk(Component c) {
   if (c instanceof Container && !(c instanceof JMenu)) for (Component k : ((Container) c).getComponents()) walk(k);
 }
 
-void rewire(AbstractButton b) {           // ignorer les actions déjà rebranchées
+void rewire(AbstractButton b) {           // skip actions already rewired
   Action a = b.getAction();
   Object t = a == null ? null : a.getValue(MARK);
   if (!(t instanceof ActionType)) return;
@@ -98,51 +98,51 @@ void rewire(AbstractButton b) {           // ignorer les actions déjà rebranch
 }
 ```
 
-- **`Intercepted`** : implémente `Action` et transmet `getValue`, `putValue`, `isEnabled`, `setEnabled` et l'inscription des `PropertyChangeListener` à l'originale. Les décorateurs de SH3D écoutent donc l'originale, et nom et état suivent (mesuré).
-- **`setAction`** retire l'ancien décorateur des `ActionListener` du bouton avant d'ajouter le nouveau (`javax/swing/AbstractButton.java:1069-1089`) : l'action ne part qu'une fois (mesuré). Le décorateur conserve le filtrage par plateforme : pas d'icône ni de mnémonique dans les menus macOS, pas d'accélérateur dans les menus contextuels macOS.
-- **Contrôle à l'installation** : le parcours doit trouver, pour `UNDO` et `REDO`, un élément de menu, un bouton et deux éléments de menu contextuel ; pour `SAVE`, un élément de menu et un bouton ; pour `SAVE_AS`, `SAVE_AND_COMPRESS` et `CLOSE`, un élément de menu (mesuré, 7.5 et 7.6.1). Un écart doit être journalisé. Un test d'intégration doit le vérifier à chaque version de SH3D visée.
-- **Usage pour l'ADR 0006** (inféré) : « avant » envoie la salve locale en attente (comparaison immédiate, comme avant d'appliquer une salve distante, ADR 0005) et passe en mode annulation. « Après » compare les objets touchés avec le filtre par dernier écrivain, puis quitte le mode. Aucune salve distante ne s'intercale : l'annulation s'exécute d'un bloc dans l'événement, sans boucle modale. `UNDO`/`REDO` sont d'ailleurs désactivées pendant un geste en cours (`HomeController.java:1259-1263`).
-- **Double événement** : `ResourceAction.isActionValid` ignore un doublon d'accélérateur sous macOS avec Java 1.7 à 9 et un clavier non latin (`ResourceAction.java:196-224`). Le JRE embarqué des versions 7.5 et 7.6.1 pour macOS est un Java 15.0.2 (fichier `release`) : ce filtre est inactif. S'il jouait, « avant/après » encadrerait une annulation vide, sans dommage (inféré).
+- **`Intercepted`**: implements `Action` and forwards `getValue`, `putValue`, `isEnabled`, `setEnabled` and `PropertyChangeListener` registration to the original. SH3D's decorators therefore listen to the original, and name and state follow (measured).
+- **`setAction`** removes the old decorator from the button's `ActionListener`s before adding the new one (`javax/swing/AbstractButton.java:1069-1089`): the action fires only once (measured). The decorator keeps the per-platform filtering: no icon or mnemonic in macOS menus, no accelerator in macOS context menus.
+- **Check at installation**: the walk must find, for `UNDO` and `REDO`, a menu item, a button and two context menu items; for `SAVE`, a menu item and a button; for `SAVE_AS`, `SAVE_AND_COMPRESS` and `CLOSE`, a menu item (measured, 7.5 and 7.6.1). A discrepancy must be logged. An integration test must check it for each targeted SH3D version.
+- **Use for ADR 0006** (inferred): "before" sends the pending local batch (immediate comparison, as before applying a remote batch, ADR 0005) and enters undo mode. "After" compares the touched objects with the last-writer filter, then leaves the mode. No remote batch gets in between: the undo runs in one go within the event, without a modal loop. `UNDO`/`REDO` are moreover disabled during an ongoing gesture (`HomeController.java:1259-1263`).
+- **Double event**: `ResourceAction.isActionValid` ignores a duplicate accelerator on macOS with Java 1.7 to 9 and a non-Latin keyboard (`ResourceAction.java:196-224`). The embedded JRE of versions 7.5 and 7.6.1 for macOS is Java 15.0.2 (`release` file): this filter is inactive. If it applied, "before/after" would wrap an empty undo, without harm (inferred).
 
-## 4. Mesures
+## 4. Measurements
 
-Dix edits postés par `getUndoableEditSupport()`, puis chaque origine déclenchée une fois. Trace de l'enveloppe et de `undo()` des edits :
+Ten edits posted through `getUndoableEditSupport()`, then each origin triggered once. Trace of the wrapper and of the edits' `undo()`:
 
-| Origine | Réaiguillage complet | `ActionMap` seule |
+| Origin | Full rewiring | `ActionMap` only |
 |---|---|---|
-| Élément du menu Édition (`doClick`) | avant → `edit.undo 9` → après | `edit.undo 9` seul |
-| Bouton de barre d'outils | avant → `edit.undo 8` → après | `edit.undo 8` seul |
-| Menu contextuel (meubles, plan) | avant → `edit.undo 7` / `6` → après | `edit.undo 7` / `6` seuls |
-| `meta pressed Z` envoyé au plan (`MultipleLevelsPlanPanel`) | avant → `edit.undo 5` → après | `edit.undo 5` seul |
-| `map.get(REDO).actionPerformed` (chemin de la vue détachée) | avant → `edit.redo 5` → après | idem |
-| Élément de menu `SAVE`, maison nommée | avant → après, puis `MODIFIED true→false` à l'événement suivant, fichier écrit | `MODIFIED true→false` seul |
+| Edit menu item (`doClick`) | before → `edit.undo 9` → after | `edit.undo 9` alone |
+| Toolbar button | before → `edit.undo 8` → after | `edit.undo 8` alone |
+| Context menu (furniture, plan) | before → `edit.undo 7` / `6` → after | `edit.undo 7` / `6` alone |
+| `meta pressed Z` sent to the plan (`MultipleLevelsPlanPanel`) | before → `edit.undo 5` → after | `edit.undo 5` alone |
+| `map.get(REDO).actionPerformed` (detached view path) | before → `edit.redo 5` → after | same |
+| `SAVE` menu item, named home | before → after, then `MODIFIED true→false` at the next event, file written | `MODIFIED true→false` alone |
 
-Résultats identiques en 7.5 (Aqua et Metal) et en 7.6.1 (Aqua). Texte des éléments rebranchés après l'annulation : « Annuler probe5 ». Non mesuré : le Cmd+Z natif de la barre de menus de l'écran (il faudrait un `Robot`). Son chemin aboutit au même `doClick` (§2, lu).
+Identical results in 7.5 (Aqua and Metal) and in 7.6.1 (Aqua). Text of the rewired items after the undo: "Annuler probe5". Not measured: the native Cmd+Z of the screen menu bar (it would need a `Robot`). Its path ends in the same `doClick` (§2, read).
 
-## 5. Pistes écartées
+## 5. Rejected leads
 
-- **Remplacer l'entrée de l'`ActionMap` seule** : n'atteint que la vue 3D détachée (§4).
-- **Remplacer avant la construction des menus** : pas de référence au `HomePane` dans `init()` (§1).
-- **Écouter l'instance partagée** : `Action` n'a pas d'écouteur d'exécution. Ses `PropertyChangeEvent` (`enabled`, `Name`) arrivent après l'annulation, mais aussi à chaque nouvel edit (`HomeController.java:1112-1122`) et à chaque changement de mode (`:1259-1267`), et ne donnent pas d'« avant » (lu).
-- **`ActionListener` ajouté à chaque bouton** : notifié avant l'action, car les écouteurs le sont du dernier au premier (`AbstractButton.java:1952-1975`). Mais il n'y a pas d'« après », et la vue détachée échappe à ce chemin. Le réaiguillage coûte le même parcours (lu).
-- **`UndoableEditListener`** : il ne reçoit que `postEdit`. L'`UndoManager` est privé et inscrit en premier (`HomeController.java:209-210`) : il reçoit l'instance de l'edit avant le plugin, qui ne peut pas l'envelopper (lu).
-- **Événement du modèle** : `undo()` finit par `home.setModified(…)`, qui ne notifie qu'en cas de changement. Aucun autre signal (lu).
-- **`Toolkit.addAWTEventListener`** : voit les événements d'entrée avant leur traitement (`java/awt/Component.java:4907` avant `:5001`), mais ni les `ActionEvent` des boutons, émis directement, ni le menu natif de macOS. **`EventQueue.push`** : encadre tout événement de l'EDT, de toute fenêtre, sans savoir lequel annule. Les deux sont globaux à la JVM (lu, inféré).
+- **Replacing only the `ActionMap` entry**: only reaches the detached 3D view (§4).
+- **Replacing before the menus are built**: no reference to the `HomePane` in `init()` (§1).
+- **Listening to the shared instance**: `Action` has no execution listener. Its `PropertyChangeEvent`s (`enabled`, `Name`) arrive after the undo, but also on each new edit (`HomeController.java:1112-1122`) and on each mode change (`:1259-1267`), and give no "before" (read).
+- **`ActionListener` added to each button**: notified before the action, since listeners are notified from last to first (`AbstractButton.java:1952-1975`). But there is no "after", and the detached view escapes this path. Rewiring costs the same walk (read).
+- **`UndoableEditListener`**: it only receives `postEdit`. The `UndoManager` is private and registered first (`HomeController.java:209-210`): it receives the edit instance before the plugin, which cannot wrap it (read).
+- **Model event**: `undo()` ends with `home.setModified(…)`, which only notifies on change. No other signal (read).
+- **`Toolkit.addAWTEventListener`**: sees input events before they are processed (`java/awt/Component.java:4907` before `:5001`), but neither buttons' `ActionEvent`s, emitted directly, nor the native macOS menu. **`EventQueue.push`**: wraps every EDT event, from every window, without knowing which one undoes. Both are global to the JVM (read, inferred).
 
-## 6. Enregistrement et fermeture
+## 6. Saving and closing
 
-- **Actions** : `CLOSE`, `SAVE`, `SAVE_AS` et `SAVE_AND_COMPRESS` sont créées comme `UNDO` (`HomePane.java:325-328`) et rebranchées par le même parcours (§3). `HomeView.ActionType` n'a pas de `SAVE_AS_AND_COMPRESS` (`viewcontroller/HomeView.java:41-42`), et `HomeController.saveAsAndCompress()` (`:2564`) n'a aucun appelant dans les sources (lu).
-- **Coupure** : `save(String, …)` clone la maison dans l'EDT puis confie l'écriture à un exécuteur (`HomeController.java:2572-2630`). Entre le clone et le retour de l'action, aucune boucle d'événements ne tourne. Les dialogues (choix du fichier pour « Enregistrer sous », version plus récente, « Enregistrer ? ») viennent avant le clone, et les salves appliquées pendant ces dialogues sont dans le fichier (lu, inféré). Le `seq` de la dernière salve distante appliquée, lu dans « après », est donc exactement le contenu du fichier. Ordre mesuré : après `SAVE`, puis `MODIFIED true→false` dans un événement ultérieur (`updateSavedHome`, `:2636-2656`).
-- **Règle pour le ticket 16** (inféré) : au passage de `modified` à false, si le dernier `seq` appliqué dépasse celui noté dans « après », rebasculer `VIDEO_QUALITY` (`modified-after-undo.md` §3) dans un `invokeLater`, pour éviter la réentrance de l'écouteur `MODIFIED`. Si l'enregistrement est annulé ou échoue, la marque reste sans effet. Elle est écrasée par l'enregistrement suivant.
-- **Fermeture avec « Enregistrer »** : `close()` appelle `save(…, closeTask)` (`HomeController.java:2498-2502`). Trois voies y mènent :
-  - l'action `CLOSE` (menu, Ctrl+W), rebranchée ;
-  - la case de fermeture, par `windowClosing` (`HomeFramePane.java:207-209`) ;
-  - « Quitter » de macOS quand une seule maison est modifiée (`MacOSXConfiguration.java:354-377`).
+- **Actions**: `CLOSE`, `SAVE`, `SAVE_AS` and `SAVE_AND_COMPRESS` are created like `UNDO` (`HomePane.java:325-328`) and rewired by the same walk (§3). `HomeView.ActionType` has no `SAVE_AS_AND_COMPRESS` (`viewcontroller/HomeView.java:41-42`), and `HomeController.saveAsAndCompress()` (`:2564`) has no caller in the sources (read).
+- **Cut**: `save(String, …)` clones the home in the EDT then hands the write to an executor (`HomeController.java:2572-2630`). Between the clone and the return of the action, no event loop runs. The dialogs (file choice for "Save as", newer version, "Save?") come before the clone, and batches applied during these dialogs are in the file (read, inferred). The `seq` of the last remote batch applied, read in "after", is therefore exactly the content of the file. Measured order: after `SAVE`, then `MODIFIED true→false` in a later event (`updateSavedHome`, `:2636-2656`).
+- **Rule for ticket 16** (inferred): when `modified` goes to false, if the last applied `seq` exceeds the one recorded in "after", toggle `VIDEO_QUALITY` again (`modified-after-undo.md` §3) in an `invokeLater`, to avoid reentrancy of the `MODIFIED` listener. If the save is cancelled or fails, the mark has no effect. It is overwritten by the next save.
+- **Closing with "Save"**: `close()` calls `save(…, closeTask)` (`HomeController.java:2498-2502`). Three paths lead there:
+  - the `CLOSE` action (menu, Ctrl+W), rewired;
+  - the close box, through `windowClosing` (`HomeFramePane.java:207-209`);
+  - macOS "Quit" when a single home is modified (`MacOSXConfiguration.java:354-377`).
 
-  Les deux dernières ne passent par aucune action. Les couvrir demanderait un `AWTEventListener` global (case de fermeture) ou le remplacement du gestionnaire « Quitter » de SH3D : écartés. Sans marque fraîche, la règle compare à un `seq` ancien et rebascule par prudence. De toute façon, `closeTask` retire la maison juste après `setModified(false)`. Reste chez l'hôte la limite du ticket 16 §5 : les salves appliquées pendant l'écriture de fermeture manquent à son fichier. Chez l'invité, `destroy()` réécrit la copie locale (ticket 07).
+  The last two go through no action. Covering them would require a global `AWTEventListener` (close box) or replacing SH3D's "Quit" handler: rejected. Without a fresh mark, the rule compares with an old `seq` and toggles again out of caution. In any case, `closeTask` removes the home right after `setModified(false)`. On the host, the limit of ticket 16 §5 remains: batches applied during the closing write are missing from its file. On the guest, `destroy()` rewrites the local copy (ticket 07).
 
-## 7. Limites
+## 7. Limits
 
-- Le réaiguillage repose sur des classes publiques mais non documentées comme API de plugin (`HomePane`, décorateurs de `ResourceAction`) et sur la composition des menus. Le contrôle du §3 détecte une origine nouvelle ou disparue.
-- Un composant qui aurait capturé l'action d'origine avant le `invokeLater` du plugin, par exemple un autre plugin, échappe au réaiguillage. Rien de tel dans SH3D 7.5 et 7.6.1 (lu).
-- Les mesures Metal reproduisent le câblage Swing de Windows et Linux. Elles n'ont pas été faites sur ces systèmes.
+- The rewiring relies on classes that are public but not documented as plugin API (`HomePane`, `ResourceAction` decorators) and on the composition of the menus. The check of §3 detects a new or missing origin.
+- A component that would have captured the original action before the plugin's `invokeLater`, for example another plugin, escapes the rewiring. Nothing of the kind in SH3D 7.5 and 7.6.1 (read).
+- The Metal measurements reproduce the Swing wiring of Windows and Linux. They were not made on those systems.

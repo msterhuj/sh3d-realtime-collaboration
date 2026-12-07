@@ -1,255 +1,255 @@
-# Sweet Home 3D : réutiliser le format XML (`HomeXMLExporter` / `HomeXMLHandler`) comme codec réseau
+# Sweet Home 3D: reusing the XML format (`HomeXMLExporter` / `HomeXMLHandler`) as a network codec
 
-Recherche du 2026-12-05 pour le ticket du protocole hôte-invités. Question : pour les valeurs transmises (snapshots d'objets à la création, groupes de propriétés à la modification), peut-on réutiliser le format XML de SH3D en l'appliquant à des fragments enveloppés dans `<home>…</home>` (option A), ou faut-il un codec binaire écrit à la main (option B) ? Rappel : la sérialisation Java est exclue (RCE à la désérialisation).
+Research of 2026-12-05 for the host-guests protocol ticket. Question: for the transmitted values (object snapshots at creation, property groups on modification), can SH3D's XML format be reused by applying it to fragments wrapped in `<home>…</home>` (option A), or is a hand-written binary codec needed (option B)? Reminder: Java serialization is excluded (RCE on deserialization).
 
-Sources : archive officielle `SweetHome3D-7.6.1-src.zip` (SourceForge, `SweetHome3D-source/SweetHome3D-7.6.1-src/`), lue sans rien exécuter. Les chemins sont relatifs à `src/com/eteks/sweethome3d/`, numéros de ligne de 7.6.1. Complète `sh3d-plugin-api.md` §7, `sh3d-model-inventory.md` et `sh3d-contents.md`, sans les répéter. « inféré » = conclusion tirée de la lecture, non testée avec SH3D. Les mesures du §5 ont été faites avec le JDK seul (OpenJDK 21, macOS), sans le code de SH3D.
+Sources: official archive `SweetHome3D-7.6.1-src.zip` (SourceForge, `SweetHome3D-source/SweetHome3D-7.6.1-src/`), read without executing anything. Paths are relative to `src/com/eteks/sweethome3d/`, line numbers from 7.6.1. Complements `sh3d-plugin-api.md` §7, `sh3d-model-inventory.md` and `sh3d-contents.md`, without repeating them. "inferred" = conclusion drawn from reading, not tested with SH3D. The measurements of §5 were made with the JDK alone (OpenJDK 21, macOS), without SH3D code.
 
-## Résumé
+## Summary
 
-1. **Écrire un objet isolé : oui**, par sous-classe de `HomeXMLExporter`. Toutes les méthodes d'écriture par type sont `protected` (`writePieceOfFurniture`, `writeWall`, `writeRoom`, `writePolyline`, `writeDimensionLine`, `writeLabel`, `writeLevel`, `writeCamera`, `writeCompass`, `writeEnvironment`, `writeBackgroundImage`, `writePrint`, `writeTexture`, `writeMaterial`, `writeTextStyle`, `writeBaseboard`) et `XMLWriter` est public. Deux surcharges sont **obligatoires** :
-   - `getId(Object)` (protected) : sans elle, un objet qui a un niveau provoque une **`NullPointerException`** (`writeAttribute("level", null)`), et les jonctions de murs sont **perdues en silence** ;
-   - `getExportedContentName(Object, Content)` (protected) : sans elle, `savedContentNames` (package-private) vaut `null` et **tous les attributs de contenu (`model`, `icon`, `planIcon`, `image`) sont omis en silence**. La surcharger permet d'écrire notre identifiant d'asset (digest SHA-1).
-2. **Relire un fragment : oui, mais par post-traitement.** `HomeXMLHandler` construit toujours un `Home` **temporaire** et y ajoute les objets lus. Les fabriques `createXxx` sont **`private`** (sauf `createPrint`). Les crochets utilisables sont :
-   - `resolveObject(objet, élément, attributs)` (protected), appelé pour **chaque** objet créé, valeurs comprises. Il donne accès aux attributs bruts (`level`, `wallAtStart`, `wallAtEnd`) ;
-   - `parseContent(élément, attributs, nomAttribut)` (protected), par lequel passent **tous** les contenus : c'est là qu'on branche notre résolveur par digest ;
-   - `set*Attributes` (protected), qui appliquent **tous** les attributs, valeurs par défaut comprises.
+1. **Writing an isolated object: yes**, through a subclass of `HomeXMLExporter`. All per-type write methods are `protected` (`writePieceOfFurniture`, `writeWall`, `writeRoom`, `writePolyline`, `writeDimensionLine`, `writeLabel`, `writeLevel`, `writeCamera`, `writeCompass`, `writeEnvironment`, `writeBackgroundImage`, `writePrint`, `writeTexture`, `writeMaterial`, `writeTextStyle`, `writeBaseboard`) and `XMLWriter` is public. Two overrides are **mandatory**:
+   - `getId(Object)` (protected): without it, an object that has a level causes a **`NullPointerException`** (`writeAttribute("level", null)`), and wall junctions are **silently lost**;
+   - `getExportedContentName(Object, Content)` (protected): without it, `savedContentNames` (package-private) is `null` and **all content attributes (`model`, `icon`, `planIcon`, `image`) are silently omitted**. Overriding it lets us write our asset identifier (SHA-1 digest).
+2. **Reading a fragment back: yes, but through post-processing.** `HomeXMLHandler` always builds a **temporary** `Home` and adds the objects read to it. The `createXxx` factories are **`private`** (except `createPrint`). The usable hooks are:
+   - `resolveObject(object, element, attributes)` (protected), called for **each** object created, values included. It gives access to the raw attributes (`level`, `wallAtStart`, `wallAtEnd`);
+   - `parseContent(element, attributes, attributeName)` (protected), through which **all** contents go: this is where our digest resolver plugs in;
+   - `set*Attributes` (protected), which apply **all** attributes, default values included.
 
-   Les références vers des objets absents du document sont **remises à `null`** (niveau) ou ignorées (murs joints) : il faut les relier ensuite aux objets du home vivant, par id.
-3. **Couverture** : le format couvre **toutes** les propriétés « doc » de `sh3d-model-inventory.md`, y compris les propriétés personnalisées (`String` et `Content`) et les champs fixés à la création (`resizable`, `deformable`, `texturable`, `horizontallyRotatable`, `doorOrWindow`, `dropOnTopElevation`). Écarts :
-   - le **prix** et **`movable`** d'un **groupe** sont écrits mais pas relus ;
-   - le **nom**, le **`renderer`** et les propriétés personnalisées des caméras **top et visiteur** sont écrits mais pas relus ;
-   - les **caractères de contrôle** d'une chaîne ne sont pas échappés (XML mal formé), et `\t`/`\r` dans un attribut reviennent sous forme d'espace ;
-   - un meuble d'une **sous-classe étrangère** (autre plugin) est écrit sous une balise inconnue et ignoré à la relecture.
-4. **Sûreté** :
-   - SH3D parse avec `SAXParserFactory.newInstance()` **sans aucun durcissement** (`io/DefaultHomeInputStream.java:370`). Sous le JDK, les entités externes sont résolues par défaut (vérifié sous JDK 21 : une entité `SYSTEM 'file:///etc/hosts'` est lue).
-   - **On peut durcir nous-mêmes** : c'est nous qui créons le parseur et appelons `parse(in, handler)`. `disallow-doctype-decl` ne gêne pas, car l'exporteur n'écrit jamais de DOCTYPE.
-   - **Aucune instanciation de classe par nom** dans le chemin XML : pas d'attribut `class`, pas de réflexion. La classe est choisie par un `if/else` sur 5 noms de balise littéraux, et les enums passent par `valueOf`.
-   - **Mais** `parseContent` fait `new URLContent(new URL(valeur))` sur **n'importe quelle URL** du document (`file:`, `http:`, `jar:http:`, UNC sous Windows). Sans surcharge, un pair malveillant fait lire des fichiers locaux ou contacter des hôtes arbitraires (SSRF, fuite NTLM). Ce n'est pas une RCE, mais **la surcharge de `parseContent` est obligatoire**.
-5. **Taille et coût** :
-   - un snapshot de meuble type fait **~0,5 Ko** en XML ;
-   - un déplacement (x, y, angle) **ne peut pas** passer par `HomeXMLHandler`, qui exige un élément complet. En XML ad hoc, il fait **~105 octets** ; en binaire, **30 octets** avec un UUID de 16 octets, moins avec un handle de session ;
-   - parse SAX avec un parseur réutilisé : **~2 à 4 µs** par message (mesuré, JDK 21), contre ~45 à 100 µs si l'on recrée la fabrique à chaque fois. Décodage binaire : ~0,02 µs ;
-   - à 30 ms de lot et 5 participants, les deux options sont **négligeables** en débit comme en CPU.
-6. **Codec binaire** : il faut environ **12 types valeur composites**, **9 enums**, **6 formes de tableaux**, **3 sortes de références** et `Content` (liste au §6), plus une **table par classe** de ~200 propriétés, et un constructeur par classe pour les snapshots.
-7. **Conséquence principale** (inféré) : les **modifications** demandent de toute façon une table propriété → getter/setter côté plugin, car `HomeXMLHandler` ne sait pas appliquer un sous-ensemble d'attributs à un objet existant. L'option A n'économise donc que l'encodage des **snapshots** (15 classes) et des **types valeur**. Le reste du codec est à écrire dans les deux cas.
+   References to objects absent from the document are **reset to `null`** (level) or ignored (joined walls): they must then be linked to the objects of the live home, by id.
+3. **Coverage**: the format covers **all** the "doc" properties of `sh3d-model-inventory.md`, including custom properties (`String` and `Content`) and the fields fixed at creation (`resizable`, `deformable`, `texturable`, `horizontallyRotatable`, `doorOrWindow`, `dropOnTopElevation`). Gaps:
+   - the **price** and **`movable`** of a **group** are written but not read back;
+   - the **name**, the **`renderer`** and the custom properties of the **top and observer** cameras are written but not read back;
+   - **control characters** in a string are not escaped (malformed XML), and `\t`/`\r` in an attribute come back as a space;
+   - a piece of furniture of a **foreign subclass** (another plugin) is written under an unknown tag and ignored on reading.
+4. **Safety**:
+   - SH3D parses with `SAXParserFactory.newInstance()` **without any hardening** (`io/DefaultHomeInputStream.java:370`). Under the JDK, external entities are resolved by default (checked on JDK 21: an entity `SYSTEM 'file:///etc/hosts'` is read).
+   - **We can harden it ourselves**: we create the parser and call `parse(in, handler)`. `disallow-doctype-decl` does no harm, since the exporter never writes a DOCTYPE.
+   - **No class instantiation by name** in the XML path: no `class` attribute, no reflection. The class is chosen by an `if/else` on 5 literal tag names, and enums go through `valueOf`.
+   - **But** `parseContent` does `new URLContent(new URL(value))` on **any URL** in the document (`file:`, `http:`, `jar:http:`, UNC on Windows). Without an override, a malicious peer makes the receiver read local files or contact arbitrary hosts (SSRF, NTLM leak). It is not an RCE, but **overriding `parseContent` is mandatory**.
+5. **Size and cost**:
+   - a typical furniture snapshot is **~0.5 KB** in XML;
+   - a move (x, y, angle) **cannot** go through `HomeXMLHandler`, which requires a complete element. In ad hoc XML, it is **~105 bytes**; in binary, **30 bytes** with a 16-byte UUID, less with a session handle;
+   - SAX parse with a reused parser: **~2 to 4 µs** per message (measured, JDK 21), versus ~45 to 100 µs if the factory is recreated each time. Binary decoding: ~0.02 µs;
+   - with 30 ms batches and 5 participants, both options are **negligible** in throughput as in CPU.
+6. **Binary codec**: it takes about **12 composite value types**, **9 enums**, **6 array shapes**, **3 kinds of references** and `Content` (list in §6), plus a **per-class table** of ~200 properties, and one constructor per class for the snapshots.
+7. **Main consequence** (inferred): **modifications** require a property → getter/setter table on the plugin side anyway, because `HomeXMLHandler` cannot apply a subset of attributes to an existing object. Option A therefore only saves the encoding of **snapshots** (15 classes) and **value types**. The rest of the codec has to be written in both cases.
 
 ---
 
-## 1. Écrire un `HomeObject` isolé avec `HomeXMLExporter`
+## 1. Writing an isolated `HomeObject` with `HomeXMLExporter`
 
-### 1.1 Ce qui est accessible
+### 1.1 What is accessible
 
-- `ObjectXMLExporter<T>` (`io/ObjectXMLExporter.java`) est une classe abstraite publique. Elle a `writeElement(XMLWriter, T)` public, ainsi que `getTag`, `writeAttributes` et `writeChildren` protected. `getTag` dérive la balise du **nom simple de la classe**, sans le préfixe `Home` : `HomeDoorOrWindow` → `doorOrWindow`, `HomeShelfUnit` → `shelfUnit`, `ObserverCamera` → `observerCamera`.
-- `HomeXMLExporter` (`io/HomeXMLExporter.java`) est une classe publique, avec un constructeur public implicite. Ses méthodes d'écriture protected :
+- `ObjectXMLExporter<T>` (`io/ObjectXMLExporter.java`) is a public abstract class. It has a public `writeElement(XMLWriter, T)`, as well as protected `getTag`, `writeAttributes` and `writeChildren`. `getTag` derives the tag from the **simple class name**, without the `Home` prefix: `HomeDoorOrWindow` → `doorOrWindow`, `HomeShelfUnit` → `shelfUnit`, `ObserverCamera` → `observerCamera`.
+- `HomeXMLExporter` (`io/HomeXMLExporter.java`) is a public class, with an implicit public constructor. Its protected write methods:
 
-| Méthode | Ligne | Remarques |
+| Method | Line | Notes |
 |---|---|---|
-| `writePieceOfFurniture(XMLWriter, HomePieceOfFurniture)` | 369 | délègue à la classe interne protected `PieceOfFurnitureExporter` ; récursive pour les groupes (enfants imbriqués) |
+| `writePieceOfFurniture(XMLWriter, HomePieceOfFurniture)` | 369 | delegates to the protected inner class `PieceOfFurnitureExporter`; recursive for groups (nested children) |
 | `writeWall`, `writeRoom`, `writePolyline`, `writeDimensionLine`, `writeLabel` | 579-784 | |
-| `writeLevel` | 344 | image de fond comprise |
-| `writeCamera(XMLWriter, Camera, String attribute)` | 308 | `id` écrit seulement si `attribute` ∉ {`observerCamera`, `topCamera`} |
-| `writeCompass`, `writeEnvironment` | 284, 182 | **sans `id`** : ids fixes (`sh3d-plugin-api.md` §4) |
+| `writeLevel` | 344 | background image included |
+| `writeCamera(XMLWriter, Camera, String attribute)` | 308 | `id` written only if `attribute` ∉ {`observerCamera`, `topCamera`} |
+| `writeCompass`, `writeEnvironment` | 284, 182 | **without `id`**: fixed ids (`sh3d-plugin-api.md` §4) |
 | `writeBackgroundImage`, `writePrint` | 224, 246 | |
-| `writeTexture(…, String attribute)`, `writeMaterial(…, Content model)`, `writeTextStyle`, `writeBaseboard` | 832, 555, 789, 809 | types valeur seuls |
+| `writeTexture(…, String attribute)`, `writeMaterial(…, Content model)`, `writeTextStyle`, `writeBaseboard` | 832, 555, 789, 809 | value types only |
 
-- `writeProperties(XMLWriter, HomeObject)` et `writeProperty(…)` sont **private** (l. 859, 873). Ils sont appelés à l'intérieur de chaque `writeXxx` : les propriétés personnalisées d'un objet sont donc écrites automatiquement. Les propriétés **du home**, elles, ne sont écrites que par `writeChildren(Home)` : pour les transmettre seules, il faut les écrire nous-mêmes (`<property name value/>`, trivial avec `XMLWriter`).
-- `XMLWriter` (`io/XMLWriter.java`) : `public XMLWriter(OutputStream)` écrit l'en-tête `<?xml version='1.0'?>` et encode en UTF-8. `writeStartElement`, `writeEndElement` et `writeAttribute` sont publics, et il faut appeler `flush()` à la fin.
+- `writeProperties(XMLWriter, HomeObject)` and `writeProperty(…)` are **private** (l. 859, 873). They are called inside each `writeXxx`: an object's custom properties are therefore written automatically. The **home's** properties, however, are only written by `writeChildren(Home)`: to transmit them on their own, we must write them ourselves (`<property name value/>`, trivial with `XMLWriter`).
+- `XMLWriter` (`io/XMLWriter.java`): `public XMLWriter(OutputStream)` writes the `<?xml version='1.0'?>` header and encodes in UTF-8. `writeStartElement`, `writeEndElement` and `writeAttribute` are public, and `flush()` must be called at the end.
 
-Recette (inférée) : sous-classe `FragmentExporter extends HomeXMLExporter` ; `w.writeStartElement("home"); w.writeAttribute("version", "7400"); writePieceOfFurniture(w, piece); w.writeEndElement(); w.flush();`, à exécuter sur l'EDT, puisque l'exporteur lit le modèle.
+Recipe (inferred): subclass `FragmentExporter extends HomeXMLExporter`; `w.writeStartElement("home"); w.writeAttribute("version", "7400"); writePieceOfFurniture(w, piece); w.writeEndElement(); w.flush();`, to be run on the EDT, since the exporter reads the model.
 
-À éviter : `writeElement(XMLWriter, Home)` sur le home vivant. Son `writeAttributes` appelle `home.setVersion(CURRENT_VERSION)` (l. 114), une mutation silencieuse, et il écrit tout le home.
+To avoid: `writeElement(XMLWriter, Home)` on the live home. Its `writeAttributes` calls `home.setVersion(CURRENT_VERSION)` (l. 114), a silent mutation, and it writes the whole home.
 
-### 1.2 Ce qui casse sans surcharge
+### 1.2 What breaks without an override
 
-| Point | Code | Effet sur un fragment | Correctif |
+| Point | Code | Effect on a fragment | Fix |
 |---|---|---|---|
-| Ids de niveau et de mur | `getId(Object)` (l. 81) lit `levelIds`/`wallIds`, remplis **uniquement** par `writeElement(Home)` (l. 97-107) | `level` : `writer.writeAttribute("level", null)` → `replaceByEntities(null)` → **NPE** (meubles l. 384, murs, pièces, polylignes, cotes, textes ; `printedLevel` l. 272). `wallAtStart`/`wallAtEnd` : protégés par `if (id != null)` (l. 590, 597) → **jonction perdue sans erreur** | surcharger `getId` : `return object == null ? null : ((HomeObject)object).getId();` |
-| Noms de contenus | `getExportedContentName` (l. 907) renvoie `null` si `savedContentNames == null` ; le setter est **package-private** (l. 73) | attributs `model`, `icon`, `planIcon`, `image` (textures, images de fond) et `value` des propriétés `Content` **omis** ; à la relecture, `image` est `#REQUIRED` dans la DTD, mais `parseContent` rend alors `null` sans erreur | surcharger `getExportedContentName(owner, content)` : renvoyer l'identifiant d'asset (par exemple `sha1:<base64>`). Le propriétaire est fourni (meuble, texture, image de fond, `HomeObject`) |
-| Version | `createHome` du handler lit `version` ; sinon `new Home()` vaut `CURRENT_VERSION` (`model/Home.java:432`) | sans conséquence ; écrire `version` documente le format | écrire `version='7400'` |
+| Level and wall ids | `getId(Object)` (l. 81) reads `levelIds`/`wallIds`, filled **only** by `writeElement(Home)` (l. 97-107) | `level`: `writer.writeAttribute("level", null)` → `replaceByEntities(null)` → **NPE** (furniture l. 384, walls, rooms, polylines, dimension lines, labels; `printedLevel` l. 272). `wallAtStart`/`wallAtEnd`: guarded by `if (id != null)` (l. 590, 597) → **junction lost without error** | override `getId`: `return object == null ? null : ((HomeObject)object).getId();` |
+| Content names | `getExportedContentName` (l. 907) returns `null` if `savedContentNames == null`; the setter is **package-private** (l. 73) | attributes `model`, `icon`, `planIcon`, `image` (textures, background images) and `value` of `Content` properties **omitted**; on reading, `image` is `#REQUIRED` in the DTD, but `parseContent` then returns `null` without error | override `getExportedContentName(owner, content)`: return the asset identifier (for example `sha1:<base64>`). The owner is provided (piece of furniture, texture, background image, `HomeObject`) |
+| Version | the handler's `createHome` reads `version`; otherwise `new Home()` is `CURRENT_VERSION` (`model/Home.java:432`) | no consequence; writing `version` documents the format | write `version='7400'` |
 
-### 1.3 Détails d'écriture utiles
+### 1.3 Useful writing details
 
-- Les flottants passent par `String.valueOf(float)` (`XMLWriter.writeFloatAttribute`), qui fait un aller-retour exact avec `Float.parseFloat`. Seuls les coefficients de `modelRotation` et des matrices de `Transformation` sont arrondis à 0, 1 ou -1 sous 1E-6 (`floatToString`, l. 892).
-- Les couleurs sont écrites en `%08X`, et relues par `Long.parseLong(…, 16)`.
-- Les valeurs par défaut ne sont pas écrites (`writeBooleanAttribute(name, v, défaut)`…). Le handler applique alors **sa** valeur par défaut (§2.3).
-- L'échappement de `XMLWriter.replaceByEntities` (l. 217) couvre `& < ' "` et `\n`. **Il n'échappe ni `\t`, ni `\r`, ni les caractères de contrôle U+0000-U+001F** (voir §3.2).
+- Floats go through `String.valueOf(float)` (`XMLWriter.writeFloatAttribute`), which round-trips exactly with `Float.parseFloat`. Only the coefficients of `modelRotation` and of `Transformation` matrices are rounded to 0, 1 or -1 below 1E-6 (`floatToString`, l. 892).
+- Colours are written as `%08X`, and read back with `Long.parseLong(…, 16)`.
+- Default values are not written (`writeBooleanAttribute(name, v, default)`…). The handler then applies **its** default value (§2.3).
+- The escaping of `XMLWriter.replaceByEntities` (l. 217) covers `& < ' "` and `\n`. **It escapes neither `\t`, nor `\r`, nor the control characters U+0000-U+001F** (see §3.2).
 
-## 2. Relire un fragment avec `HomeXMLHandler`
+## 2. Reading a fragment back with `HomeXMLHandler`
 
-### 2.1 Fonctionnement
+### 2.1 How it works
 
-`HomeXMLHandler extends org.xml.sax.helpers.DefaultHandler` (`io/HomeXMLHandler.java:470`) :
-- `startElement("home")` → `createHome` (**private**, l. 900) → `new Home(...)`, passé par `resolveObject` → `setHome`.
-- À la fin de chaque élément, `endElement` (l. 594) fait `createXxx` (private) → `resolveObject` → `setXxxAttributes` (protected), puis `this.home.addXxx(obj)` et `obj.setLevel(this.levels.get(levelId))` (l. 657-714).
-- `endDocument` (l. 844) relie `printedLevels` et les jonctions de murs, **uniquement entre objets du document** (`this.joinedWalls`, `this.home.getLevels()`).
-- `getHome()` (public) renvoie le home construit.
+`HomeXMLHandler extends org.xml.sax.helpers.DefaultHandler` (`io/HomeXMLHandler.java:470`):
+- `startElement("home")` → `createHome` (**private**, l. 900) → `new Home(...)`, passed through `resolveObject` → `setHome`.
+- At the end of each element, `endElement` (l. 594) does `createXxx` (private) → `resolveObject` → `setXxxAttributes` (protected), then `this.home.addXxx(obj)` and `obj.setLevel(this.levels.get(levelId))` (l. 657-714).
+- `endDocument` (l. 844) links `printedLevels` and wall junctions, **only between objects of the document** (`this.joinedWalls`, `this.home.getLevels()`).
+- `getHome()` (public) returns the built home.
 
-Crochets protected disponibles :
+Available protected hooks:
 
-| Crochet | Appelé pour | Usage pour un fragment |
+| Hook | Called for | Use for a fragment |
 |---|---|---|
-| `resolveObject(Object, String élément, Map attributs)` (l. 892) | `Home`, `Level`, `Camera`, meubles et groupes, `Wall`, `Room`, `Polyline`, `DimensionLine`, `Label`, et les valeurs `HomeTexture`, `HomeMaterial`, `TextStyle`, `Baseboard`, `BackgroundImage`, `HomePrint`, `Sash`, `LightSource`, `Transformation` | **mémoriser** les ids référencés (`level`, `wallAtStart`, `wallAtEnd`) ; récupérer aussi des valeurs isolées (§2.4) |
-| `parseContent(String élément, Map attributs, String nomAttribut)` (l. 1929) | chaque contenu : icônes et modèle des meubles, `image` des textures et images de fond, propriétés `type="CONTENT"` | **résolveur d'assets** (§2.3) |
-| `setHomeAttributes`, `setCompassAttributes`, `setCameraAttributes`, `setLevelAttributes`, `setPieceOfFurnitureAttributes`, `setWallAttributes`, `setRoomAttributes`, `setPolylineAttributes`, `setDimensionLineAttributes`, `setLabelAttributes` | après la création | peu utiles : ils lisent des piles d'état **private** (`textures`, `materials`, `textStyles`, `properties`) |
-| `createPrint` | `print` | seule fabrique protected |
-| `setHome(Home)` | | changer d'élément racine |
-| `startElement` / `endElement` / `endDocument` (publics, SAX) | | interception possible avant ou après `super` |
+| `resolveObject(Object, String element, Map attributes)` (l. 892) | `Home`, `Level`, `Camera`, furniture and groups, `Wall`, `Room`, `Polyline`, `DimensionLine`, `Label`, and the values `HomeTexture`, `HomeMaterial`, `TextStyle`, `Baseboard`, `BackgroundImage`, `HomePrint`, `Sash`, `LightSource`, `Transformation` | **record** the referenced ids (`level`, `wallAtStart`, `wallAtEnd`); also retrieve isolated values (§2.4) |
+| `parseContent(String element, Map attributes, String attributeName)` (l. 1929) | each content: icons and model of furniture, `image` of textures and background images, `type="CONTENT"` properties | **asset resolver** (§2.3) |
+| `setHomeAttributes`, `setCompassAttributes`, `setCameraAttributes`, `setLevelAttributes`, `setPieceOfFurnitureAttributes`, `setWallAttributes`, `setRoomAttributes`, `setPolylineAttributes`, `setDimensionLineAttributes`, `setLabelAttributes` | after creation | of little use: they read **private** state stacks (`textures`, `materials`, `textStyles`, `properties`) |
+| `createPrint` | `print` | only protected factory |
+| `setHome(Home)` | | change the root element |
+| `startElement` / `endElement` / `endDocument` (public, SAX) | | interception possible before or after `super` |
 
-`setEnvironmentAttributes`, toutes les autres fabriques `createXxx`, `setProperties` et les `parse*` sont **private**.
+`setEnvironmentAttributes`, all other `createXxx` factories, `setProperties` and the `parse*` methods are **private**.
 
-### 2.2 Références vers le home vivant
+### 2.2 References to the live home
 
-- **Niveau** : `this.levels` (private) n'est rempli que par les éléments `<level>` du document. Pour un meuble ou un mur dont le niveau n'est pas dans le fragment, `setLevel(this.levels.get(id))` pose **`null`**.
-  - Solution (inférée) : dans `resolveObject`, noter `objet → attributs.get("level")` ; après le parse, retrouver le niveau vivant par id et faire `setLevel` au moment de l'insertion dans le home vivant. On le fait de toute façon, puisque `Home.add*` impose `selectedLevel` (`sh3d-plugin-api.md` §5).
-- **Murs joints** : `joinedWalls` (private) n'est résolu qu'entre murs du document (l. 868-884). Un id absent est ignoré sans erreur. Solution : noter `wallAtStart`/`wallAtEnd` dans `resolveObject`, puis relier aux murs vivants par id. La réciprocité reste à poser explicitement (`sh3d-model-inventory.md` §9).
-- **Enfants d'un groupe** : ils sont **imbriqués** dans l'élément du groupe et construits par le handler (pile `groupsFurniture`, l. 568 et 663). Un snapshot de groupe contient donc des snapshots complets de ses enfants, et non des références.
-  - Grouper des meubles existants (dans SH3D : `DELETE` des meubles puis `ADD` d'un groupe contenant **les mêmes instances**, `sh3d-plugin-api.md` §3) donnerait chez le récepteur de **nouvelles instances, avec les mêmes ids**. Il faut alors supprimer les anciennes (inféré).
-  - Substituer l'instance vivante dans `resolveObject` est possible, mais `setPieceOfFurnitureAttributes` la modifierait (événements sur le modèle vivant) et le constructeur de `HomeFurnitureGroup` retirerait son niveau. C'est déconseillé (inféré).
-- **Ne pas renvoyer le home vivant depuis `resolveObject(home, "home", …)`** : à la fin, `setHomeAttributes` écraserait `name`, `selectedLevel`, `camera`, `basePlanLocked`, le tri et `backgroundImage` (mis à `null` si absent, l. 934). Il faut garder le home temporaire, puis transplanter : `clone()` garde l'id et remet `level` et les jonctions à `null`, ou bien supprimer l'objet du home temporaire avant de l'ajouter au home vivant. Le home temporaire pose un écouteur sur ses niveaux (`model/Home.java:450-476`) : ne pas réutiliser ses instances de `Level` telles quelles (inféré).
-- **Objets uniques** (`environment`, `compass`, caméras `topCamera`/`observerCamera`) : le handler les applique aux instances du **home temporaire** (l. 606, 608, 632-642). Il faut ensuite recopier les valeurs dans le home vivant, par setters.
+- **Level**: `this.levels` (private) is only filled by the document's `<level>` elements. For a piece of furniture or a wall whose level is not in the fragment, `setLevel(this.levels.get(id))` sets **`null`**.
+  - Solution (inferred): in `resolveObject`, record `object → attributes.get("level")`; after the parse, find the live level by id and do `setLevel` when inserting into the live home. This is done anyway, since `Home.add*` imposes `selectedLevel` (`sh3d-plugin-api.md` §5).
+- **Joined walls**: `joinedWalls` (private) is only resolved between walls of the document (l. 868-884). An absent id is ignored without error. Solution: record `wallAtStart`/`wallAtEnd` in `resolveObject`, then link to the live walls by id. Reciprocity must be set explicitly (`sh3d-model-inventory.md` §9).
+- **Children of a group**: they are **nested** in the group's element and built by the handler (stack `groupsFurniture`, l. 568 and 663). A group snapshot therefore contains complete snapshots of its children, not references.
+  - Grouping existing furniture (in SH3D: `DELETE` of the pieces then `ADD` of a group containing **the same instances**, `sh3d-plugin-api.md` §3) would give the receiver **new instances, with the same ids**. The old ones must then be deleted (inferred).
+  - Substituting the live instance in `resolveObject` is possible, but `setPieceOfFurnitureAttributes` would modify it (events on the live model) and the `HomeFurnitureGroup` constructor would remove its level. It is not advised (inferred).
+- **Do not return the live home from `resolveObject(home, "home", …)`**: at the end, `setHomeAttributes` would overwrite `name`, `selectedLevel`, `camera`, `basePlanLocked`, the sort and `backgroundImage` (set to `null` if absent, l. 934). The temporary home must be kept, then the object transplanted: `clone()` keeps the id and resets `level` and the junctions to `null`, or else delete the object from the temporary home before adding it to the live home. The temporary home sets a listener on its levels (`model/Home.java:450-476`): do not reuse its `Level` instances as they are (inferred).
+- **Singleton objects** (`environment`, `compass`, cameras `topCamera`/`observerCamera`): the handler applies them to the instances of the **temporary home** (l. 606, 608, 632-642). The values must then be copied into the live home, through setters.
 
-### 2.3 Contenus : brancher notre résolveur
+### 2.3 Contents: plugging in our resolver
 
-- Comportement par défaut de `parseContent` (l. 1929-1979) :
-  1. `new URLContent(new URL(valeur))` si la valeur est une URL absolue, **quelle qu'elle soit** ;
-  2. sinon `contentContext.lookupContent(nom)`, mais `setContentContext` et `HomeContentContext` sont **package-private** (l. 516), donc inaccessibles ;
-  3. sinon, recherche d'une ressource du catalogue de même `catalogId` (`isSameContent`, par nom d'entrée de jar) ;
-  4. sinon `SAXException("Missing URL base")`.
-- **Surcharge** (inférée) : `parseContent` reçoit `attributs`, ce qui inclut `catalogId`. Elle renvoie le `Content` local associé au digest, en réutilisant **la même instance** par digest (`sh3d-contents.md` §5.1). Si l'asset n'est pas encore là, elle lève une `SAXException`. Le parse étant synchrone, **l'asset doit être disponible avant d'appliquer le snapshot**. L'alternative (contenu provisoire puis remplacement) oblige à reconstruire les `HomeTexture`, `HomeMaterial` et `BackgroundImage`, qui sont immuables.
-- **Motif de mur** : résolu par nom dans `preferences.getPatternsCatalog()` (l. 1506-1513), et ignoré s'il est inconnu. Il faut passer les préférences du plugin au constructeur. `new HomeXMLHandler()` sans préférences crée un `DefaultUserPreferences(false, null)` (l. 510), qui ne lit pas les catalogues (`io/DefaultUserPreferences.java:61-75`).
+- Default behaviour of `parseContent` (l. 1929-1979):
+  1. `new URLContent(new URL(value))` if the value is an absolute URL, **whatever it is**;
+  2. otherwise `contentContext.lookupContent(name)`, but `setContentContext` and `HomeContentContext` are **package-private** (l. 516), hence inaccessible;
+  3. otherwise, lookup of a catalog resource with the same `catalogId` (`isSameContent`, by jar entry name);
+  4. otherwise `SAXException("Missing URL base")`.
+- **Override** (inferred): `parseContent` receives `attributes`, which includes `catalogId`. It returns the local `Content` associated with the digest, reusing **the same instance** per digest (`sh3d-contents.md` §5.1). If the asset is not there yet, it throws a `SAXException`. Since the parse is synchronous, **the asset must be available before applying the snapshot**. The alternative (provisional content then replacement) requires rebuilding the `HomeTexture`, `HomeMaterial` and `BackgroundImage` instances, which are immutable.
+- **Wall pattern**: resolved by name in `preferences.getPatternsCatalog()` (l. 1506-1513), and ignored if unknown. The plugin's preferences must be passed to the constructor. `new HomeXMLHandler()` without preferences creates a `DefaultUserPreferences(false, null)` (l. 510), which does not read the catalogs (`io/DefaultUserPreferences.java:61-75`).
 
-### 2.4 Pas de mise à jour partielle
+### 2.4 No partial update
 
-- Les `set*Attributes` appliquent **toutes** les propriétés. Un attribut absent devient la valeur par défaut, par exemple :
-  - `setNameVisible("true".equals(null))` → `false`, `setVisible(true)` (l. 1346, 1359) ;
-  - `room.setFloorColor(null)`, `setFloorTexture(null)` (l. 1565-1566) ;
+- The `set*Attributes` methods apply **all** properties. An absent attribute becomes the default value, for example:
+  - `setNameVisible("true".equals(null))` → `false`, `setVisible(true)` (l. 1346, 1359);
+  - `room.setFloorColor(null)`, `setFloorTexture(null)` (l. 1565-1566);
   - `wall.setHeight(null)`, `setArcExtent(null)` (l. 1490-1492).
 
-  Et les fabriques **exigent** les attributs requis (`parseFloat` lève « Missing float attribute » : `width`, `depth`, `height` d'un meuble, coordonnées d'un mur…).
-- Conséquence : un « groupe de propriétés modifiées » ne peut pas être appliqué par `HomeXMLHandler` à un objet existant. Pour l'appliquer, il faudrait parser un objet complet temporaire, puis recopier les propriétés voulues par leurs getters et setters. Il faut donc une **table propriété → getter/setter** côté plugin, quelle que soit l'option retenue (inféré).
-- Réutilisation possible pour les **valeurs** (inférée, non testée) : `resolveObject` est appelé pour `HomeTexture`, `HomeMaterial`, `TextStyle`, `Baseboard`, `Sash`, `LightSource` et `Transformation`, même quand l'élément est directement sous `<home>` (les piles `textures` et `textStyles` existent déjà). On peut donc encoder la valeur d'une propriété complexe (par exemple `LEFT_SIDE_TEXTURE`) avec `writeTexture` côté émetteur, et la capturer dans `resolveObject` côté récepteur. Les points (`<point>`) ne passent pas par `resolveObject`.
+  And the factories **require** the mandatory attributes (`parseFloat` raises "Missing float attribute": `width`, `depth`, `height` of a piece of furniture, coordinates of a wall…).
+- Consequence: a "group of modified properties" cannot be applied by `HomeXMLHandler` to an existing object. To apply it, a complete temporary object would have to be parsed, then the wanted properties copied through their getters and setters. A **property → getter/setter table** is therefore needed on the plugin side, whatever the option chosen (inferred).
+- Possible reuse for **values** (inferred, not tested): `resolveObject` is called for `HomeTexture`, `HomeMaterial`, `TextStyle`, `Baseboard`, `Sash`, `LightSource` and `Transformation`, even when the element is directly under `<home>` (the `textures` and `textStyles` stacks already exist). The value of a complex property (for example `LEFT_SIDE_TEXTURE`) can therefore be encoded with `writeTexture` on the sender side, and captured in `resolveObject` on the receiver side. Points (`<point>`) do not go through `resolveObject`.
 
-### 2.5 Réutilisation d'une instance
+### 2.5 Reusing an instance
 
-`startDocument` (l. 521) ne vide ni `printedLevelIds`, ni `textures`, ni les piles `properties`/`textStyles`. `printedLevelIds` n'est **jamais** vidé. Il faut donc créer **un handler par message**, ce qui est peu coûteux si on lui passe les préférences (inféré).
+`startDocument` (l. 521) clears neither `printedLevelIds`, nor `textures`, nor the `properties`/`textStyles` stacks. `printedLevelIds` is **never** cleared. **One handler per message** must therefore be created, which is cheap if it is given the preferences (inferred).
 
-## 3. Couverture des propriétés persistées
+## 3. Coverage of persisted properties
 
-### 3.1 Comparaison avec `sh3d-model-inventory.md`
+### 3.1 Comparison with `sh3d-model-inventory.md`
 
-| Classe | Couvert (écrit **et** relu) | Écarts |
+| Class | Covered (written **and** read back) | Gaps |
 |---|---|---|
-| `Home` | `version`, `name`, `camera`, `selectedLevel`, `wallHeight`, `basePlanLocked`, `furnitureSortedProperty`, `furnitureDescendingSorted`, propriétés `String`, `furnitureVisibleProperty`, `backgroundImage`, `print`, `storedCamera` | `Home.setProperty` n'accepte que des `String` ; le handler ignore une propriété `Content` du home (l. 927) |
-| `Level` | tout (`id`, `name`, `elevation`, `floorThickness`, `height`, `elevationIndex`, `visible`, `viewable`, image de fond, propriétés) | — |
-| `Wall` | tout, y compris `pattern` (par nom), `height`/`heightAtEnd`/`arcExtent` nullables, plinthes, `topColor` | `symmetric` (non persisté, déjà noté dans l'inventaire) |
-| `Room`, `Polyline`, `DimensionLine`, `Label` | tout (pour une polyligne, `visibleIn3D` = présence de `elevation` ; `dashPattern` seulement si `CUSTOMIZED`) | — |
-| `HomePieceOfFurniture` | tout, y compris `catalogId`, `creator`, `license`, `information`, `modelSize`, `modelCenteredAtOrigin`, `modelFlags`, `modelRotation`, `modelTransformations`, `*InPlan`, `price`, `valueAddedTaxPercentage`, `currency`, `staircaseCutOutShape`, `dropOnTopElevation` et les **champs fixés à la création** `resizable`, `deformable`, `texturable`, `horizontallyRotatable`, `doorOrWindow` (passés au constructeur `Catalog*`, l. 1250-1316) | `pitch`/`roll` ne sont relus que si `isHorizontallyRotatable()` (cohérent avec le modèle) |
-| `HomeDoorOrWindow` | `wallThickness`, `wallDistance`, `wallWidth/Left/Height/Top`, `cutOutShape`, `wallCutOutOnBothSides`, `widthDepthDeformable`, `boundToWall` (posé **après** x/y/angle, donc préservé), `sashes` | `horizontallyRotatable` n'est pas écrit : il vaut toujours `false` (`model/CatalogDoorOrWindow.java:789`) |
-| `HomeLight`, `HomeShelfUnit` | `power`, `lightSources`, `lightSourceMaterialNames` ; `shelfElevations`, `shelfBoxes` | — |
-| `HomeFurnitureGroup` | enfants, `name`, `angle`, `modelMirrored`, `visible`, `catalogId`, `description`, `information`, `license`, `creator`, style du nom, propriétés ; la géométrie est recalculée depuis les enfants | **`price`** : écrit (l. 433-441) mais **pas relu**. Le prix propre d'un groupe sans enfant tarifé (`HomeFurnitureGroup.setPrice`) est perdu. **`movable`** : écrit mais **pas relu** pour un groupe, recalculé comme le ET des enfants (`model/HomeFurnitureGroup.java:114`), alors que `setMovable` (3.1) permet une autre valeur |
-| `Camera` (mémorisées, chemin vidéo) | tout (`id`, `name`, `lens`, x/y/z, `yaw`, `pitch`, `fieldOfView`, `time`, `renderer`, propriétés) | — |
-| `topCamera`, `observerCamera` | position, `time`, `lens`, `fixedSize` | **`name`, `renderer` et propriétés personnalisées** : écrits mais **pas relus**. Le handler ne recopie que `setCamera` (6 champs), `time`, `lens` et `fixedSize` (l. 632-642 ; `model/Camera.java:351`). C'est de l'état de vue d'après l'inventaire (§13), donc sans conséquence probable |
-| `Compass`, `HomeEnvironment` | tout | — |
-| Valeurs | `HomeTexture` (y compris `fittingArea`, `leftToRightOriented`, `catalogId`, `creator`), `HomeMaterial`, `TextStyle`, `Baseboard`, `BackgroundImage`, `HomePrint`, `Sash`, `LightSource`, `Transformation`, `BoxBounds` | — |
-| Propriétés personnalisées des `HomeObject` | `String` et `Content` (`type="CONTENT"`), sur tous les objets, y compris environnement, boussole et caméras | voir §3.2 |
+| `Home` | `version`, `name`, `camera`, `selectedLevel`, `wallHeight`, `basePlanLocked`, `furnitureSortedProperty`, `furnitureDescendingSorted`, `String` properties, `furnitureVisibleProperty`, `backgroundImage`, `print`, `storedCamera` | `Home.setProperty` only accepts `String`s; the handler ignores a `Content` property of the home (l. 927) |
+| `Level` | everything (`id`, `name`, `elevation`, `floorThickness`, `height`, `elevationIndex`, `visible`, `viewable`, background image, properties) | — |
+| `Wall` | everything, including `pattern` (by name), nullable `height`/`heightAtEnd`/`arcExtent`, baseboards, `topColor` | `symmetric` (not persisted, already noted in the inventory) |
+| `Room`, `Polyline`, `DimensionLine`, `Label` | everything (for a polyline, `visibleIn3D` = presence of `elevation`; `dashPattern` only if `CUSTOMIZED`) | — |
+| `HomePieceOfFurniture` | everything, including `catalogId`, `creator`, `license`, `information`, `modelSize`, `modelCenteredAtOrigin`, `modelFlags`, `modelRotation`, `modelTransformations`, `*InPlan`, `price`, `valueAddedTaxPercentage`, `currency`, `staircaseCutOutShape`, `dropOnTopElevation` and the **fields fixed at creation** `resizable`, `deformable`, `texturable`, `horizontallyRotatable`, `doorOrWindow` (passed to the `Catalog*` constructor, l. 1250-1316) | `pitch`/`roll` are only read back if `isHorizontallyRotatable()` (consistent with the model) |
+| `HomeDoorOrWindow` | `wallThickness`, `wallDistance`, `wallWidth/Left/Height/Top`, `cutOutShape`, `wallCutOutOnBothSides`, `widthDepthDeformable`, `boundToWall` (set **after** x/y/angle, hence preserved), `sashes` | `horizontallyRotatable` is not written: it is always `false` (`model/CatalogDoorOrWindow.java:789`) |
+| `HomeLight`, `HomeShelfUnit` | `power`, `lightSources`, `lightSourceMaterialNames`; `shelfElevations`, `shelfBoxes` | — |
+| `HomeFurnitureGroup` | children, `name`, `angle`, `modelMirrored`, `visible`, `catalogId`, `description`, `information`, `license`, `creator`, name style, properties; the geometry is recomputed from the children | **`price`**: written (l. 433-441) but **not read back**. The own price of a group without priced children (`HomeFurnitureGroup.setPrice`) is lost. **`movable`**: written but **not read back** for a group, recomputed as the AND of the children (`model/HomeFurnitureGroup.java:114`), whereas `setMovable` (3.1) allows another value |
+| `Camera` (stored, video path) | everything (`id`, `name`, `lens`, x/y/z, `yaw`, `pitch`, `fieldOfView`, `time`, `renderer`, properties) | — |
+| `topCamera`, `observerCamera` | position, `time`, `lens`, `fixedSize` | **`name`, `renderer` and custom properties**: written but **not read back**. The handler only copies `setCamera` (6 fields), `time`, `lens` and `fixedSize` (l. 632-642; `model/Camera.java:351`). This is view state according to the inventory (§13), so probably without consequence |
+| `Compass`, `HomeEnvironment` | everything | — |
+| Values | `HomeTexture` (including `fittingArea`, `leftToRightOriented`, `catalogId`, `creator`), `HomeMaterial`, `TextStyle`, `Baseboard`, `BackgroundImage`, `HomePrint`, `Sash`, `LightSource`, `Transformation`, `BoxBounds` | — |
+| Custom properties of `HomeObject`s | `String` and `Content` (`type="CONTENT"`), on all objects, including environment, compass and cameras | see §3.2 |
 
-### 3.2 Écarts de fidélité du format lui-même
+### 3.2 Fidelity gaps of the format itself
 
-- **Caractères de contrôle** : `replaceByEntities` n'échappe que `& < ' "` et `\n`. Une chaîne qui contient U+0001…U+001F (hors `\t`, `\n`, `\r`), par exemple dans une propriété de plugin ou un texte, produit un XML **mal formé** : le parse échoue chez le récepteur. Dans un attribut, `\t` et `\r` sont normalisés en espace par tout parseur XML (normalisation des valeurs d'attribut). Dans le texte d'un `Label`, `\r\n` devient `\n` (inféré des règles XML 1.0). Les surrogates isolés deviennent `?` (`OutputStreamWriter`).
-- **Sous-classes étrangères** : la balise vient de `getClass().getSimpleName()` (`ObjectXMLExporter.getTag`). Un meuble d'une sous-classe définie par un autre plugin est écrit sous une balise que le handler ignore (`if/else` sur 5 noms, l. 648-652). L'objet est perdu. C'est rare, mais SH3D se comporte de la même façon sur un `.sh3d` (inféré).
-- **Fichiers anciens** : le handler convertit encore des attributs hérités (`backFaceShown`, `doorOrWindow='true'` sur `pieceOfFurniture`, `version` < 5500 pour `modelCenteredAtOrigin`). C'est sans effet sur des fragments écrits par 7.x.
+- **Control characters**: `replaceByEntities` only escapes `& < ' "` and `\n`. A string containing U+0001…U+001F (except `\t`, `\n`, `\r`), for example in a plugin property or a label text, produces **malformed** XML: the parse fails at the receiver. In an attribute, `\t` and `\r` are normalized to a space by any XML parser (attribute value normalization). In the text of a `Label`, `\r\n` becomes `\n` (inferred from the XML 1.0 rules). Lone surrogates become `?` (`OutputStreamWriter`).
+- **Foreign subclasses**: the tag comes from `getClass().getSimpleName()` (`ObjectXMLExporter.getTag`). A piece of furniture of a subclass defined by another plugin is written under a tag that the handler ignores (`if/else` on 5 names, l. 648-652). The object is lost. It is rare, but SH3D behaves the same way on a `.sh3d` (inferred).
+- **Old files**: the handler still converts legacy attributes (`backFaceShown`, `doorOrWindow='true'` on `pieceOfFurniture`, `version` < 5500 for `modelCenteredAtOrigin`). This has no effect on fragments written by 7.x.
 
-## 4. Sûreté du chemin XML
+## 4. Safety of the XML path
 
-### 4.1 Parseur
+### 4.1 Parser
 
-- SH3D : `SAXParserFactory.newInstance().newSAXParser()` **sans aucune option** (`io/DefaultHomeInputStream.java:370-372`). C'est aussi le cas dans `j3d/DAELoader.java:182` (modèles Collada) et dans `viewcontroller/HomeController.java:3298`, qui ne fait que `setValidating(false)`. `lib/` ne contient aucun parseur XML tiers et aucun `META-INF/services/javax.xml.parsers.*` : c'est l'implémentation du JDK (Xerces interne) qui sert.
-- Mesuré (JDK 21, fabrique par défaut) : une entité externe `<!ENTITY e SYSTEM 'file:///etc/hosts'>` est **résolue** et son contenu livré à `characters`. Le comportement par défaut des JDK 8/11/15 embarqués devrait être le même (inféré, non vérifié). Les limites `jdk.xml.*` du JDK (expansion d'entités) s'appliquent par défaut (inféré de la documentation JAXP, non vérifié ici).
-- **Durcissement côté plugin** : c'est nous qui créons le `SAXParser` et appelons `parse(InputStream, handler)`, donc tout est sous notre contrôle :
-  - `factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)`, plus `external-general-entities` et `external-parameter-entities` à `false`, `XMLConstants.FEATURE_SECURE_PROCESSING` à `true`, `setXIncludeAware(false)`. Mesuré sous JDK 21 : un DOCTYPE est alors **rejeté**. L'exporteur n'écrit jamais de DOCTYPE (`XMLWriter`, l. 43), donc ce durcissement ne coûte rien ;
-  - défense en profondeur : `DefaultHandler` implémente `EntityResolver`, et la sous-classe peut surcharger `resolveEntity` pour lever une exception ;
-  - borner la taille du message **avant** le parse. `characters` accumule dans un `StringBuilder` sans limite (l. 589).
+- SH3D: `SAXParserFactory.newInstance().newSAXParser()` **without any option** (`io/DefaultHomeInputStream.java:370-372`). This is also the case in `j3d/DAELoader.java:182` (Collada models) and in `viewcontroller/HomeController.java:3298`, which only does `setValidating(false)`. `lib/` contains no third-party XML parser and no `META-INF/services/javax.xml.parsers.*`: the JDK implementation (internal Xerces) is the one used.
+- Measured (JDK 21, default factory): an external entity `<!ENTITY e SYSTEM 'file:///etc/hosts'>` is **resolved** and its content delivered to `characters`. The default behaviour of the embedded JDKs 8/11/15 should be the same (inferred, not checked). The JDK's `jdk.xml.*` limits (entity expansion) apply by default (inferred from the JAXP documentation, not checked here).
+- **Hardening on the plugin side**: we create the `SAXParser` and call `parse(InputStream, handler)`, so everything is under our control:
+  - `factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)`, plus `external-general-entities` and `external-parameter-entities` at `false`, `XMLConstants.FEATURE_SECURE_PROCESSING` at `true`, `setXIncludeAware(false)`. Measured on JDK 21: a DOCTYPE is then **rejected**. The exporter never writes a DOCTYPE (`XMLWriter`, l. 43), so this hardening costs nothing;
+  - defence in depth: `DefaultHandler` implements `EntityResolver`, and the subclass can override `resolveEntity` to throw an exception;
+  - bound the message size **before** the parse. `characters` accumulates into an unbounded `StringBuilder` (l. 589).
 
-### 4.2 Instanciation par nom
+### 4.2 Instantiation by name
 
-- Aucune : pas d'attribut `class` dans la DTD (l. 79-464), pas de `Class.forName`, `newInstance` ou réflexion dans `HomeXMLHandler`, `HomeXMLExporter`, `ObjectXMLExporter` ni `XMLWriter` (recherche dans le code). Les classes instanciées forment un ensemble fermé, choisi par nom de balise littéral. Les enums passent par `valueOf`, et une valeur inconnue est ignorée (`try/catch IllegalArgumentException`). Le motif est cherché par nom dans le catalogue local.
-- **Surface résiduelle (inféré)** :
-  - **URL arbitraires** via `parseContent`. Un `Content` qui pointe vers `file:`, `http:`, `jar:http:` ou `file://hôte/partage` (UNC) serait ouvert par le rendu (`ModelManager`, `TextureManager`), ce qui ouvre la voie au SSRF, à la fuite de hash NTLM sous Windows et à la lecture de fichiers locaux. Ces fichiers seraient ensuite embarqués dans le `.sh3d` de l'hôte (`INCLUDE_ALL_CONTENT`) ou renvoyés par notre couche d'assets. **La surcharge de `parseContent` ferme ce chemin**, puisque tous les contenus y passent.
-  - **Valeurs non validées** : `Float.parseFloat` accepte `NaN`, `Infinity` et les flottants hexadécimaux. Les tailles des tableaux (`point`, `sash`, `material`…) ne sont pas bornées. La validation métier reste à faire, dans les deux options.
-  - **Hors codec** : les assets reçus sont parsés par les chargeurs de SH3D. `DAELoader` utilise le même parseur non durci : un modèle `.dae` reçu d'un pair peut contenir une XXE (lecture de fichier local au chargement, ou requête sortante). À traiter dans le ticket des assets, par exemple en refusant les DTD dans les `.dae` reçus avant de les remettre à SH3D (inféré).
+- None: no `class` attribute in the DTD (l. 79-464), no `Class.forName`, `newInstance` or reflection in `HomeXMLHandler`, `HomeXMLExporter`, `ObjectXMLExporter` or `XMLWriter` (search in the code). The instantiated classes form a closed set, chosen by literal tag name. Enums go through `valueOf`, and an unknown value is ignored (`try/catch IllegalArgumentException`). The pattern is looked up by name in the local catalog.
+- **Residual surface (inferred)**:
+  - **Arbitrary URLs** through `parseContent`. A `Content` pointing to `file:`, `http:`, `jar:http:` or `file://host/share` (UNC) would be opened by the rendering (`ModelManager`, `TextureManager`), which opens the way to SSRF, NTLM hash leaks on Windows and reading local files. These files would then be embedded in the host's `.sh3d` (`INCLUDE_ALL_CONTENT`) or sent back by our asset layer. **Overriding `parseContent` closes this path**, since all contents go through it.
+  - **Unvalidated values**: `Float.parseFloat` accepts `NaN`, `Infinity` and hexadecimal floats. Array sizes (`point`, `sash`, `material`…) are not bounded. Business validation remains to be done, in both options.
+  - **Outside the codec**: received assets are parsed by SH3D's loaders. `DAELoader` uses the same unhardened parser: a `.dae` model received from a peer can contain an XXE (local file read at loading, or outgoing request). To be handled in the assets ticket, for example by rejecting DTDs in received `.dae` files before handing them to SH3D (inferred).
 
-## 5. Taille et coût de parse
+## 5. Size and parse cost
 
-Fichiers d'exemple écrits à la main, dans l'ordre et avec les attributs qu'émet `PieceOfFurnitureExporter.writeAttributes` pour un meuble de catalogue (ids UUID, contenus nommés `sha1:<base64>`) :
+Sample files written by hand, in the order and with the attributes that `PieceOfFurnitureExporter.writeAttributes` emits for a catalog piece of furniture (UUID ids, contents named `sha1:<base64>`):
 
-| Message | Taille |
+| Message | Size |
 |---|---|
-| Snapshot de meuble (`<?xml…?><home version='7400'><pieceOfFurniture id level catalogId name creator model icon planIcon x y angle width depth height modelSize license/></home>`) | **491 octets** (387 en gzip) ; davantage avec matériaux, transformations, propriétés ou texture |
-| Déplacement en XML ad hoc (`<set id='pieceOfFurniture-<uuid>' x y angle/>`), **non lisible par `HomeXMLHandler`** | **105 octets** |
-| Déplacement en binaire (`DataOutputStream` : op 1 o + UUID 16 o + masque 1 o + 3 `float`) | **30 octets** ; ~18 avec un handle de session sur 4 octets |
+| Furniture snapshot (`<?xml…?><home version='7400'><pieceOfFurniture id level catalogId name creator model icon planIcon x y angle width depth height modelSize license/></home>`) | **491 bytes** (387 gzipped); more with materials, transformations, properties or texture |
+| Move in ad hoc XML (`<set id='pieceOfFurniture-<uuid>' x y angle/>`), **not readable by `HomeXMLHandler`** | **105 bytes** |
+| Move in binary (`DataOutputStream`: op 1 B + UUID 16 B + mask 1 B + 3 `float`) | **30 bytes**; ~18 with a 4-byte session handle |
 
-Micro-benchmark (JDK 21, `SAXParser` durci réutilisé avec `reset()`, handler qui recopie les attributs dans une `HashMap` comme `HomeXMLHandler.startElement` ; 3 × 200 000 itérations après chauffe) :
+Micro-benchmark (JDK 21, hardened `SAXParser` reused with `reset()`, handler that copies the attributes into a `HashMap` like `HomeXMLHandler.startElement`; 3 × 200,000 iterations after warm-up):
 
-| Opération | Coût par message |
+| Operation | Cost per message |
 |---|---|
-| SAX, snapshot de meuble | ~3,6 µs |
-| SAX, déplacement XML ad hoc | ~2,1 µs |
-| SAX avec `SAXParserFactory.newInstance()` + `newSAXParser()` à chaque message | ~45 à 100 µs |
-| Décodage binaire du déplacement | ~0,02 µs |
+| SAX, furniture snapshot | ~3.6 µs |
+| SAX, ad hoc XML move | ~2.1 µs |
+| SAX with `SAXParserFactory.newInstance()` + `newSAXParser()` on each message | ~45 to 100 µs |
+| Binary decoding of the move | ~0.02 µs |
 
-- `HomeXMLHandler` ajoute la construction des objets : un `Catalog*`, le meuble et une vingtaine de setters, sur un `Home` temporaire. Inféré : quelques µs de plus, et toujours moins de 20 µs avec un parseur réutilisé.
-- **Ordre de grandeur pour la session** (inféré) :
-  - 5 participants qui déplacent en continu, à un lot toutes les 30 ms, font ~170 messages/s ;
-  - en XML ad hoc, cela représente ~18 Ko/s et < 1 ms de CPU par seconde ;
-  - en binaire, ~5 Ko/s et un coût négligeable.
+- `HomeXMLHandler` adds the construction of the objects: a `Catalog*`, the piece of furniture and about twenty setters, on a temporary `Home`. Inferred: a few more µs, and still under 20 µs with a reused parser.
+- **Order of magnitude for the session** (inferred):
+  - 5 participants moving continuously, with one batch every 30 ms, make ~170 messages/s;
+  - in ad hoc XML, that is ~18 KB/s and < 1 ms of CPU per second;
+  - in binary, ~5 KB/s and a negligible cost.
 
-  Les deux sont **négligeables sur un LAN**. Le seul piège mesurable est de recréer la fabrique SAX à chaque message (~×20).
+  Both are **negligible on a LAN**. The only measurable pitfall is recreating the SAX factory on each message (~×20).
 
-## 6. Option B : types à encoder
+## 6. Option B: types to encode
 
-À partir de `sh3d-model-inventory.md` et des constructeurs relus ici.
+Based on `sh3d-model-inventory.md` and the constructors re-read here.
 
-**Scalaires** : `boolean`, `int`, `long` (`Camera.time`), `float`, `Float`/`Integer`/`Long` nullables (hauteurs de mur, couleurs, `shininess`, `modelSize`, `pitch` d'un `Label`), `String` nullable, `BigDecimal` (`price`, `valueAddedTaxPercentage`).
+**Scalars**: `boolean`, `int`, `long` (`Camera.time`), `float`, nullable `Float`/`Integer`/`Long` (wall heights, colours, `shininess`, `modelSize`, `pitch` of a `Label`), nullable `String`, `BigDecimal` (`price`, `valueAddedTaxPercentage`).
 
-**Enums (9)** : `Polyline.CapStyle`, `JoinStyle`, `DashStyle`, `ArrowStyle` ; `TextStyle.Alignment` ; `Camera.Lens` ; `HomeEnvironment.DrawingMode` ; `AspectRatio` ; `HomePrint.PaperOrientation`. Le tri du tableau de meubles est un nom (`String`). Encodage par nom recommandé, pour la compatibilité entre versions (inféré).
+**Enums (9)**: `Polyline.CapStyle`, `JoinStyle`, `DashStyle`, `ArrowStyle`; `TextStyle.Alignment`; `Camera.Lens`; `HomeEnvironment.DrawingMode`; `AspectRatio`; `HomePrint.PaperOrientation`. The furniture table sort is a name (`String`). Encoding by name is recommended, for compatibility between versions (inferred).
 
-**Tableaux (6 formes)** :
-- `float[][]` de points (`Room`, `Polyline`, au moins 1 ou 2 points) ;
-- `float[3][3]` `modelRotation` ;
-- `float[]` (`dashPattern`, `shelfElevations`) ;
-- `String[]` (`lightSourceMaterialNames`) ;
-- `List<String>` (`furnitureVisibleProperties`) ;
+**Arrays (6 shapes)**:
+- `float[][]` of points (`Room`, `Polyline`, at least 1 or 2 points);
+- `float[3][3]` `modelRotation`;
+- `float[]` (`dashPattern`, `shelfElevations`);
+- `String[]` (`lightSourceMaterialNames`);
+- `List<String>` (`furnitureVisibleProperties`);
 - `List<Camera>` (`storedCameras`, `cameraPath`).
 
-**Types valeur composites (12)** :
+**Composite value types (12)**:
 
-| Type | Champs |
+| Type | Fields |
 |---|---|
 | `HomeTexture` | catalogId, name, creator, image (`Content`), width, height, xOffset, yOffset, angle, scale, fittingArea, leftToRightOriented |
-| `HomeMaterial` (tableau) | name, key, color?, texture?, shininess? |
+| `HomeMaterial` (array) | name, key, color?, texture?, shininess? |
 | `TextStyle` | fontName?, fontSize, bold, italic, alignment |
 | `Baseboard` | thickness, height, color?, texture? |
-| `BackgroundImage` | image, scaleDistance, 4 coordonnées d'échelle, xOrigin, yOrigin, visible |
-| `HomePrint` | orientation, 6 dimensions de papier, 3 booléens, `printedLevels` (références), planScale?, header?, footer? |
-| `Sash` (tableau) | 5 floats |
-| `LightSource` (tableau) | x, y, z, color, diameter? |
-| `Transformation` (tableau) | name, matrice 3×4 |
-| `BoxBounds` (tableau) | 6 floats |
-| `Camera` (dans les listes) | id, name, lens, x, y, z, yaw, pitch, fieldOfView, time, renderer, propriétés |
-| propriétés personnalisées | `Map<String, String | Content>` |
+| `BackgroundImage` | image, scaleDistance, 4 scale coordinates, xOrigin, yOrigin, visible |
+| `HomePrint` | orientation, 6 paper dimensions, 3 booleans, `printedLevels` (references), planScale?, header?, footer? |
+| `Sash` (array) | 5 floats |
+| `LightSource` (array) | x, y, z, color, diameter? |
+| `Transformation` (array) | name, 3×4 matrix |
+| `BoxBounds` (array) | 6 floats |
+| `Camera` (in the lists) | id, name, lens, x, y, z, yaw, pitch, fieldOfView, time, renderer, properties |
+| custom properties | `Map<String, String | Content>` |
 
-**Références (3 + 1)** : niveau (id), mur (id, pour les jonctions), enfants d'un groupe (snapshots imbriqués). S'y ajoutent les contenus, désignés par leur digest (`sh3d-contents.md` §4). Le motif de mur (`TextureImage`) est désigné par son nom dans le catalogue local.
+**References (3 + 1)**: level (id), wall (id, for junctions), children of a group (nested snapshots). Contents are added to these, designated by their digest (`sh3d-contents.md` §4). The wall pattern (`TextureImage`) is designated by its name in the local catalog.
 
-**Snapshots** : 15 classes à construire chacune avec le bon constructeur. Les champs fixés à la création passent par `Catalog*` (`CatalogPieceOfFurniture`, `CatalogDoorOrWindow`, `CatalogLight`, `CatalogShelfUnit`, avec 25 à 30 arguments chacun, l. 1274-1316), et l'ordre des setters compte (`boundToWall` en dernier, `visibleIn3D` avant `elevation`, pitch et roll seulement si la rotation horizontale est permise).
+**Snapshots**: 15 classes, each to be built with the right constructor. The fields fixed at creation go through `Catalog*` (`CatalogPieceOfFurniture`, `CatalogDoorOrWindow`, `CatalogLight`, `CatalogShelfUnit`, with 25 to 30 arguments each, l. 1274-1316), and the order of the setters matters (`boundToWall` last, `visibleIn3D` before `elevation`, pitch and roll only if horizontal rotation is allowed).
 
-Taille du travail (inféré) : ~12 encodeurs de valeurs plus une table d'environ 200 propriétés. Les tables de propriétés et l'ordre d'application sont à écrire **aussi** avec l'option A (§2.4). Ce que l'option A épargne réellement : les 15 constructeurs de snapshots, les 12 encodeurs de valeurs, et le suivi des futurs champs de SH3D (le format XML évolue avec l'application).
+Size of the work (inferred): ~12 value encoders plus a table of about 200 properties. The property tables and the application order must be written **also** with option A (§2.4). What option A actually spares: the 15 snapshot constructors, the 12 value encoders, and keeping up with future SH3D fields (the XML format evolves with the application).
 
 ---
 
-## Inconnues
+## Unknowns
 
-- **Rien n'a été exécuté avec SH3D** : la sous-classe d'exporteur, la sous-classe de handler (`resolveObject` + `parseContent` + reliaison par id), la transplantation par `clone()` et la capture de valeurs isolées dans `resolveObject` (§2.4) sont déduites de la lecture. Un premier prototype devrait faire l'aller-retour export → parse → comparaison champ par champ, pour chaque classe du §3.1.
-- **Stabilité de `HomeXMLExporter`/`HomeXMLHandler` entre versions** : non comparée (seules les classes de `sh3d-contents.md` §8 l'ont été). Ce sont des classes `io`, sans garantie d'API. Un pair 7.5 et un pair 7.6.1 ont le même format (`sh3d-plugin-api.md`, en-tête), mais un écart de version entre l'hôte et un invité n'est pas couvert.
-- **Défauts XML des JDK 8/11/15 embarqués** (résolution des entités externes, limites `jdk.xml.*`) : mesurés seulement sous JDK 21. Le durcissement proposé rend la question sans objet pour notre parseur, pas pour ceux de SH3D (`DefaultHomeInputStream`, `DAELoader`).
-- **Coût réel de `HomeXMLHandler`** (construction des `Catalog*` et setters) : non mesuré, seulement estimé.
-- **Ordre des événements** déclenchés chez le récepteur par la transplantation (`clone`, `add`, `setLevel`, jonctions) : non audité. Il interagit avec les cascades décrites dans `sh3d-model-inventory.md` §11.
+- **Nothing was executed with SH3D**: the exporter subclass, the handler subclass (`resolveObject` + `parseContent` + relinking by id), the transplant through `clone()` and the capture of isolated values in `resolveObject` (§2.4) are deduced from reading. A first prototype should do the round trip export → parse → field-by-field comparison, for each class of §3.1.
+- **Stability of `HomeXMLExporter`/`HomeXMLHandler` between versions**: not compared (only the classes of `sh3d-contents.md` §8 were). These are `io` classes, with no API guarantee. A 7.5 peer and a 7.6.1 peer have the same format (`sh3d-plugin-api.md`, header), but a version gap between the host and a guest is not covered.
+- **XML defaults of the embedded JDKs 8/11/15** (resolution of external entities, `jdk.xml.*` limits): measured only on JDK 21. The proposed hardening makes the question moot for our parser, not for SH3D's (`DefaultHomeInputStream`, `DAELoader`).
+- **Actual cost of `HomeXMLHandler`** (construction of the `Catalog*` and setters): not measured, only estimated.
+- **Order of the events** triggered at the receiver by the transplant (`clone`, `add`, `setLevel`, junctions): not audited. It interacts with the cascades described in `sh3d-model-inventory.md` §11.

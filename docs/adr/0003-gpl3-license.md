@@ -1,9 +1,9 @@
-# Licence : GPL-3.0-or-later
+# License: GPL-3.0-or-later
 
-Le plugin étend les classes de Sweet Home 3D (GPL-2.0-or-later) et forme avec lui une œuvre combinée : sa licence doit être compatible GPL. On veut que personne (Space Mushrooms, éditeur de Sweet Home 3D, ou toute autre entreprise) ne puisse s'approprier le code ; aucune licence compatible GPL n'interdit l'usage commercial, mais le copyleft impose que toute version distribuée reste libre avec ses sources. GPL-3.0-or-later est le copyleft le plus fort compatible, avec en plus les protections brevets et anti-verrouillage de la v3.
+The plugin extends Sweet Home 3D's classes (GPL-2.0-or-later) and forms a combined work with it: its license must be GPL-compatible. We want nobody (Space Mushrooms, Sweet Home 3D's publisher, or any other company) to be able to appropriate the code; no GPL-compatible license forbids commercial use, but copyleft requires any distributed version to remain free with its sources. GPL-3.0-or-later is the strongest compatible copyleft, with v3's patent and anti-lockdown protections on top.
 
 ## Considered Options
 
-- Licence non commerciale (PolyForm Noncommercial, CC BY-NC) : interdirait la vente, mais incompatible avec la GPL de Sweet Home 3D (distribution du plugin contestable) et hors des licences open source, ce qui freine les contributions.
-- AGPL-3.0-or-later : clause réseau sans enjeu réel ici, au prix d'obligations supplémentaires pour les hôtes qui modifient le plugin.
-- GPL-2.0-or-later (celle de Sweet Home 3D) : copyleft plus faible que la v3.
+- Non-commercial license (PolyForm Noncommercial, CC BY-NC): would forbid selling, but is incompatible with Sweet Home 3D's GPL (distribution of the plugin questionable) and outside open source licenses, which hinders contributions.
+- AGPL-3.0-or-later: network clause with no real stake here, at the cost of extra obligations for hosts who modify the plugin.
+- GPL-2.0-or-later (Sweet Home 3D's): weaker copyleft than v3.

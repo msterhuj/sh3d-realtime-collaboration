@@ -1,71 +1,71 @@
-# Indicateur « modifié » après une annulation
+# "Modified" flag after an undo
 
-Recherche du 2026-12-06 pour le ticket `16-modified-apres-annulation`. Question : quels chemins écrivent `Home.modified`, et le plugin peut-il, sans réflexion, garder la maison modifiée tant qu'une opération distante n'est pas enregistrée ?
+Research of 2026-12-06 for ticket `16-modified-after-undo`. Question: which paths write `Home.modified`, and can the plugin, without reflection, keep the home modified as long as a remote operation is not saved?
 
-Sources :
-- archive officielle `SweetHome3D-7.6.1-src.zip` (SourceForge, SHA-256 `b82de760…beee6`). Chemins relatifs à `src/com/eteks/sweethome3d/`, numéros de ligne de 7.6.1 ;
-- archive 7.5 (`SweetHome3D-7.5-src`) : `HomeController`, `Home`, `HomeEnvironment`, `HomeFramePane`, `MacOSXConfiguration`, `AutoRecoveryManager`, `ThreadedTaskPanel` identiques à 7.6.1 hormis l'en-tête de copyright (diff). `SweetHome3D.java` diffère (accueil SourceForge) : ses numéros de ligne ne valent que pour 7.6.1.
+Sources:
+- official archive `SweetHome3D-7.6.1-src.zip` (SourceForge, SHA-256 `b82de760…beee6`). Paths relative to `src/com/eteks/sweethome3d/`, line numbers from 7.6.1;
+- 7.5 archive (`SweetHome3D-7.5-src`): `HomeController`, `Home`, `HomeEnvironment`, `HomeFramePane`, `MacOSXConfiguration`, `AutoRecoveryManager`, `ThreadedTaskPanel` identical to 7.6.1 except for the copyright header (diff). `SweetHome3D.java` differs (SourceForge welcome): its line numbers only hold for 7.6.1.
 
-Complète `sh3d-saving-and-recovery.md` (§1 récupération, §2 fermeture, §4 « Piège »), sans le répéter.
+Complements `sh3d-saving-and-recovery.md` (§1 recovery, §2 closing, §4 "Pitfall"), without repeating it.
 
-Étiquettes : **mesuré** = exécuté ici ; **lu** = lu dans la source citée ; **inféré** = conclusion tirée de la lecture, non exécutée. Environnement des mesures : macOS arm64, Corretto 17.0.9, `HomeController` et `Home` de 7.6.1 **compilés depuis les sources**, `DefaultUserPreferences`, vues remplacées par des proxys vides. Une modification locale est un `AbstractUndoableEdit` posté sur le support d'annulation du contrôleur. Une opération distante est un setter de mur suivi de `setModified(true)`.
+Labels: **measured** = executed here; **read** = read in the cited source; **inferred** = conclusion drawn from reading, not executed. Measurement environment: macOS arm64, Corretto 17.0.9, `HomeController` and `Home` from 7.6.1 **compiled from source**, `DefaultUserPreferences`, views replaced by empty proxies. A local modification is an `AbstractUndoableEdit` posted on the controller's undo support. A remote operation is a wall setter followed by `setModified(true)`.
 
-## Résumé
+## Summary
 
-1. **`modified` est dérivé de deux champs privés de `HomeController`** (lu). `saveUndoLevel` compte les edits depuis le dernier « propre ». `notUndoableModifications` note une modification hors pile d'annulation. `undo()` et `redo()` écrivent `modified = saveUndoLevel != 0 || notUndoableModifications`. Tout passage de `modified` à false remet les deux champs à zéro, par un écouteur de `HomeController` lui-même.
-2. **Le défaut est réel** (mesuré). Maison enregistrée, opération distante (`setModified(true)`), modification locale, Ctrl+Z : `modified` vaut false. Même chose en rétablissant jusqu'au niveau enregistré après une annulation sous ce niveau. Un `setModified(true)` ne touche aucun des deux champs : l'annulation suivante l'efface.
-3. **Mécanisme recommandé : faire passer l'opération distante pour une modification non annulable** (mesuré). SH3D fait lui-même `notUndoableModifications = true` sur un changement de certaines propriétés ; `HomeEnvironment.VIDEO_QUALITY` est la plus discrète. Basculer cette valeur puis la remettre suffit. Ensuite, annuler et rétablir laissent `modified` à true, et l'enregistrement le remet à false par le chemin normal de SH3D. Aucune interception d'action, aucune réflexion. Même code chez l'hôte et chez l'invité.
-4. **Un écouteur `MODIFIED` qui remet true est à écarter** (mesuré). Il bloque aussi l'enregistrement : après `setModified(false)`, la maison reste modifiée, et « Enregistrer ? » revient à chaque fermeture. Il est réentrant : un écouteur inscrit après lui reçoit `false→true` puis `true→false`, alors que la maison vaut true. Pour distinguer l'enregistrement de l'annulation, il faudrait intercepter `UNDO`/`REDO`, ce que le §3 évite.
-5. **Remettre true juste après l'annulation (enveloppe d'action) marche aussi** (mesuré), mais dépend de l'interception des actions `UNDO` et `REDO`, et d'un indicateur du plugin effacé au bon moment. Le §3 laisse SH3D tenir ses propres comptes.
-6. **Reste une course à l'enregistrement** (lu, inféré). SH3D clone la maison au début, écrit hors EDT, puis fait `setModified(false)` dans un événement EDT ultérieur. Une opération distante appliquée entre les deux n'est pas dans le fichier, mais la maison redevient « non modifiée ». Aucun événement ne signale le début d'un enregistrement. La fenêtre de cette course dure le temps de l'écriture.
-7. **Effets** (inféré de la lecture des chemins). Tant qu'une opération distante n'est pas enregistrée, la fermeture propose « Enregistrer ? », « Quitter » demande confirmation, le titre porte `*` (ou le point de macOS), et la récupération automatique écrit la maison à chaque tick. Après un enregistrement réussi ou l'écriture de la copie locale, tout redevient propre, et le `.recovered` disparaît au tick suivant.
+1. **`modified` is derived from two private fields of `HomeController`** (read). `saveUndoLevel` counts the edits since the last "clean" state. `notUndoableModifications` records a modification outside the undo stack. `undo()` and `redo()` write `modified = saveUndoLevel != 0 || notUndoableModifications`. Every change of `modified` to false resets both fields, through a listener of `HomeController` itself.
+2. **The defect is real** (measured). Saved home, remote operation (`setModified(true)`), local modification, Ctrl+Z: `modified` is false. Same thing when redoing up to the saved level after an undo below that level. A `setModified(true)` touches neither field: the next undo erases it.
+3. **Recommended mechanism: make the remote operation pass for a non-undoable modification** (measured). SH3D itself sets `notUndoableModifications = true` on a change of certain properties; `HomeEnvironment.VIDEO_QUALITY` is the least visible one. Toggling this value and then restoring it is enough. Afterwards, undo and redo leave `modified` at true, and saving sets it back to false through SH3D's normal path. No action interception, no reflection. Same code on the host and on the guest.
+4. **A `MODIFIED` listener that sets true back must be ruled out** (measured). It also blocks saving: after `setModified(false)`, the home stays modified, and "Save?" comes back on every close. It is reentrant: a listener registered after it receives `false→true` then `true→false`, while the home is true. Telling saving from undoing would require intercepting `UNDO`/`REDO`, which §3 avoids.
+5. **Setting true back right after the undo (action wrapper) works too** (measured), but depends on intercepting the `UNDO` and `REDO` actions, and on a plugin flag cleared at the right time. §3 lets SH3D keep its own books.
+6. **A save race remains** (read, inferred). SH3D clones the home at the start, writes off the EDT, then does `setModified(false)` in a later EDT event. A remote operation applied in between is not in the file, yet the home becomes "unmodified" again. No event signals the start of a save. The window of this race lasts as long as the write.
+7. **Effects** (inferred from reading the paths). As long as a remote operation is not saved, closing offers "Save?", "Quit" asks for confirmation, the title carries `*` (or the macOS dot), and auto-recovery writes the home on every tick. After a successful save or the writing of the local copy, everything is clean again, and the `.recovered` disappears at the next tick.
 
-**Recommandation** : à chaque lot d'opérations distantes appliqué, si aucune bascule n'a eu lieu depuis le dernier passage de `modified` à false, basculer `VIDEO_QUALITY` aller-retour sous le drapeau « application distante », puis `setModified(true)` par sécurité. Un booléen suffit, pas de compteur. Après un échec d'écriture de la copie locale, refaire la bascule et pas seulement `setModified(true)`. Course du §6 : limite à documenter. Elle se ferme si l'interception d'actions du ticket 08 couvre aussi `SAVE*`, en notant le numéro de la dernière opération distante au début de l'enregistrement.
+**Recommendation**: for each batch of remote operations applied, if no toggle has happened since `modified` last went to false, toggle `VIDEO_QUALITY` back and forth under the "remote application" flag, then `setModified(true)` for safety. A boolean is enough, no counter. After a failed write of the local copy, redo the toggle and not just `setModified(true)`. Race of §6: limit to document. It closes if the action interception of ticket 08 also covers `SAVE*`, by recording the number of the last remote operation at the start of the save.
 
 ---
 
-## 1. Qui écrit `modified`, et à partir de quoi (lu)
+## 1. Who writes `modified`, and from what (read)
 
-`Home.modified` est `transient` (`model/Home.java:99`). `setModified` ne notifie qu'en cas de changement (`Home.java:1448-1454`). `clone()` copie la valeur (`Home.java:1988`).
+`Home.modified` is `transient` (`model/Home.java:99`). `setModified` only notifies on change (`Home.java:1448-1454`). `clone()` copies the value (`Home.java:1988`).
 
-| Chemin | Effet | Source |
+| Path | Effect | Source |
 |---|---|---|
-| Construction du `HomeController` | `notUndoableModifications = home.isModified()` | `viewcontroller/HomeController.java:211` |
-| Edit posté sur le support d'annulation | `saveUndoLevel++`, `setModified(true)` | `HomeController.java:1111-1122` |
-| Propriétés non annulables : `Home.STORED_CAMERAS` ; `HomeEnvironment` `OBSERVER_CAMERA_ELEVATION_ADJUSTED`, `VIDEO_WIDTH`, `VIDEO_ASPECT_RATIO`, `VIDEO_FRAME_RATE`, `VIDEO_QUALITY`, `VIDEO_CAMERA_PATH`, `CEILING_LIGHT_COLOR`, `PHOTO_QUALITY`, `PHOTO_ASPECT_RATIO`, `PHOTO_WIDTH`/`HEIGHT` (hors format de la vue 3D) ; `TIME` et `LENS` des caméras observateur et aérienne | `notUndoableModifications = true`, `setModified(true)` | `HomeController.java:693-731` |
-| Vue détachée ou rattachée | idem | `HomeController.java:3133-3151` |
-| `undo()` | `saveUndoLevel--`, puis `setModified(saveUndoLevel != 0 \|\| notUndoableModifications)` | `HomeController.java:1458-1472` |
-| `redo()` | `saveUndoLevel++`, puis même formule | `HomeController.java:1477-1491` |
-| Tout passage à false (écouteur `MODIFIED` de `HomeController`) | `saveUndoLevel = 0`, `notUndoableModifications = false` | `HomeController.java:1124-1131` |
-| Fin d'enregistrement (`updateSavedHome`, dans un `invokeLater`) | `setName`, `setModified(false)`, `setRecovered(false)`, `setRepaired(false)` | `HomeController.java:2636-2656` |
-| Applet | `setModified(true)` | `applet/HomeAppletController.java:305` (hors cible) |
+| Construction of the `HomeController` | `notUndoableModifications = home.isModified()` | `viewcontroller/HomeController.java:211` |
+| Edit posted on the undo support | `saveUndoLevel++`, `setModified(true)` | `HomeController.java:1111-1122` |
+| Non-undoable properties: `Home.STORED_CAMERAS`; `HomeEnvironment` `OBSERVER_CAMERA_ELEVATION_ADJUSTED`, `VIDEO_WIDTH`, `VIDEO_ASPECT_RATIO`, `VIDEO_FRAME_RATE`, `VIDEO_QUALITY`, `VIDEO_CAMERA_PATH`, `CEILING_LIGHT_COLOR`, `PHOTO_QUALITY`, `PHOTO_ASPECT_RATIO`, `PHOTO_WIDTH`/`HEIGHT` (outside the 3D view format); `TIME` and `LENS` of the observer and aerial cameras | `notUndoableModifications = true`, `setModified(true)` | `HomeController.java:693-731` |
+| View detached or reattached | same | `HomeController.java:3133-3151` |
+| `undo()` | `saveUndoLevel--`, then `setModified(saveUndoLevel != 0 \|\| notUndoableModifications)` | `HomeController.java:1458-1472` |
+| `redo()` | `saveUndoLevel++`, then same formula | `HomeController.java:1477-1491` |
+| Every change to false (`MODIFIED` listener of `HomeController`) | `saveUndoLevel = 0`, `notUndoableModifications = false` | `HomeController.java:1124-1131` |
+| End of save (`updateSavedHome`, in an `invokeLater`) | `setName`, `setModified(false)`, `setRecovered(false)`, `setRepaired(false)` | `HomeController.java:2636-2656` |
+| Applet | `setModified(true)` | `applet/HomeAppletController.java:305` (out of scope) |
 
-Seules les actions `UNDO` et `REDO` de `HomePane` appellent `undo()`/`redo()` (`swing/HomePane.java:336-337`). Les autres `undo()` des sources sont des `super.undo()` d'edits. `AutoRecoveryManager`, `HomeRecorder` et `exitAfter3DError` lisent `modified` sans l'écrire.
+Only the `UNDO` and `REDO` actions of `HomePane` call `undo()`/`redo()` (`swing/HomePane.java:336-337`). The other `undo()` in the sources are edits' `super.undo()`. `AutoRecoveryManager`, `HomeRecorder` and `exitAfter3DError` read `modified` without writing it.
 
-Lecteurs : fermeture (`HomeController.java:2498`), `exit()` (`:2874`), « Quitter » de macOS, qui ferme la seule maison modifiée avec « Enregistrer ? » (`MacOSXConfiguration.java:354-377`), erreur 3D (`SweetHome3D.java:709-721`), titre (`HomeFramePane.java:244-252, 486, 515`), fermeture automatique de la première maison vierge (`SweetHome3D.java:671-676`), récupération (`io/AutoRecoveryManager.java:312`, sur le clone).
+Readers: closing (`HomeController.java:2498`), `exit()` (`:2874`), macOS "Quit", which closes the only modified home with "Save?" (`MacOSXConfiguration.java:354-377`), 3D error (`SweetHome3D.java:709-721`), title (`HomeFramePane.java:244-252, 486, 515`), automatic close of the first blank home (`SweetHome3D.java:671-676`), recovery (`io/AutoRecoveryManager.java:312`, on the clone).
 
-Conséquence (inféré) : la formule de `undo()`/`redo()` ignore la valeur courante de `modified`. Un `setModified(true)` qui ne passe ni par un edit ni par un écouteur non annulable est perdu dès que `saveUndoLevel` revient à 0.
+Consequence (inferred): the `undo()`/`redo()` formula ignores the current value of `modified`. A `setModified(true)` that goes neither through an edit nor through a non-undoable listener is lost as soon as `saveUndoLevel` returns to 0.
 
-## 2. Scénarios mesurés
+## 2. Measured scenarios
 
-| # | Séquence (après `setModified(false)` = maison enregistrée) | `modified` |
+| # | Sequence (after `setModified(false)` = saved home) | `modified` |
 |---|---|---|
-| S1 | distant, edit local, annuler | **false** |
-| S1 | … puis rétablir | true |
-| S2 | edit local, enregistrer, distant, annuler (sous le niveau enregistré) | true (`saveUndoLevel = -1`) |
-| S2 | … puis rétablir (retour au niveau enregistré) | **false** |
-| S3 | distant + bascule `VIDEO_QUALITY`, edit local, annuler | true |
-| S3 | … rétablir, annuler | true |
-| S3 | … `setModified(false)`, edit local, annuler | false (remise à zéro normale) |
-| S4 | distant, edit local, annuler + `setModified(true)` | true |
-| S4 | … rétablir, annuler + `setModified(true)` | true |
-| S4 | … `setModified(false)`, edit local, annuler | false |
-| S5 | écouteur `MODIFIED` « si false et distant non enregistré, remettre true » ; annuler | true ; un écouteur inscrit après voit `[false→true, true→false]` avec `isModified() == true` |
-| S5 | … `setModified(false)` (comme un enregistrement) | **true** : l'enregistrement ne nettoie plus |
+| S1 | remote, local edit, undo | **false** |
+| S1 | … then redo | true |
+| S2 | local edit, save, remote, undo (below the saved level) | true (`saveUndoLevel = -1`) |
+| S2 | … then redo (back to the saved level) | **false** |
+| S3 | remote + `VIDEO_QUALITY` toggle, local edit, undo | true |
+| S3 | … redo, undo | true |
+| S3 | … `setModified(false)`, local edit, undo | false (normal reset) |
+| S4 | remote, local edit, undo + `setModified(true)` | true |
+| S4 | … redo, undo + `setModified(true)` | true |
+| S4 | … `setModified(false)`, local edit, undo | false |
+| S5 | `MODIFIED` listener "if false and remote unsaved, set true back"; undo | true; a listener registered after it sees `[false→true, true→false]` with `isModified() == true` |
+| S5 | … `setModified(false)` (like a save) | **true**: saving no longer cleans |
 
-## 3. Mécanisme recommandé : bascule d'une propriété non annulable
+## 3. Recommended mechanism: toggling a non-undoable property
 
-Code (inféré, sur l'EDT, sous le drapeau « application distante » du ticket 01) :
+Code (inferred, on the EDT, under the "remote application" flag of ticket 01):
 
 ```java
 HomeEnvironment env = home.getEnvironment();
@@ -75,32 +75,32 @@ env.setVideoQuality(q);
 home.setModified(true);
 ```
 
-- **Pourquoi `VIDEO_QUALITY`** (lu) : le seul écouteur de cette propriété dans SH3D est celui de `HomeController` (`HomeController.java:706`, recherche sur tout `src`). `VideoController` lit la valeur à l'ouverture sans l'écouter. Le setter notifie toute valeur différente, sans validation (`model/HomeEnvironment.java:579-585`). La valeur finale est identique : la comparaison du plugin (ADR 0005) ne voit rien à diffuser (inféré).
-- **Quand basculer** : au premier lot distant appliqué après chaque passage de `modified` à false (enregistrement, écriture de la copie locale, ou maison neuve). Un booléen `bascule faite`, remis à faux par un écouteur `MODIFIED` du plugin, suffit. Basculer à chaque lot est correct aussi : deux événements de plus par lot.
-- **Annuler/rétablir** : `notUndoableModifications` reste true jusqu'au prochain passage à false. La formule donne donc true (S3). Valable quel que soit le chemin de l'annulation, sans intercepter `UNDO`/`REDO`.
-- **Enregistrement** : `updateSavedHome` met false, l'écouteur de SH3D remet les deux champs à zéro, celui du plugin remet `bascule faite` à faux. Un Ctrl+Z ultérieur sous le niveau enregistré redonne true, comportement normal de SH3D (S2).
-- **Copie locale de l'invité** (ticket 07) : clone puis `setModified(false)` dans le même événement EDT. Pas de course, la copie contient tout. En cas d'échec, `setModified(true)` seul ne remet pas `notUndoableModifications` : il faut refaire la bascule.
-- **Réentrance** : aucune. La bascule a lieu dans le flux d'application, pas dans un écouteur `MODIFIED`.
-- **Version** : champs, écouteurs et formule identiques en 7.5 et 7.6.1 (diff). `VIDEO_QUALITY` existe depuis 2.3 (`@since`). C'est un détail d'implémentation de `HomeController` : un test d'intégration (S1 et S3) doit le surveiller à chaque version de SH3D visée. Le `setModified(true)` final garde au moins le comportement actuel si ce câblage disparaît.
+- **Why `VIDEO_QUALITY`** (read): the only listener of this property in SH3D is the one of `HomeController` (`HomeController.java:706`, search over all of `src`). `VideoController` reads the value on opening without listening to it. The setter notifies any different value, without validation (`model/HomeEnvironment.java:579-585`). The final value is identical: the plugin's comparison (ADR 0005) sees nothing to broadcast (inferred).
+- **When to toggle**: on the first remote batch applied after each change of `modified` to false (save, writing of the local copy, or new home). A `toggle done` boolean, reset to false by a plugin `MODIFIED` listener, is enough. Toggling on every batch is correct too: two more events per batch.
+- **Undo/redo**: `notUndoableModifications` stays true until the next change to false. The formula therefore gives true (S3). Valid whatever the path of the undo, without intercepting `UNDO`/`REDO`.
+- **Saving**: `updateSavedHome` sets false, SH3D's listener resets both fields, the plugin's resets `toggle done` to false. A later Ctrl+Z below the saved level gives true again, SH3D's normal behaviour (S2).
+- **Guest local copy** (ticket 07): clone then `setModified(false)` in the same EDT event. No race, the copy contains everything. On failure, `setModified(true)` alone does not restore `notUndoableModifications`: the toggle must be redone.
+- **Reentrancy**: none. The toggle happens in the application flow, not in a `MODIFIED` listener.
+- **Version**: fields, listeners and formula identical in 7.5 and 7.6.1 (diff). `VIDEO_QUALITY` exists since 2.3 (`@since`). It is an implementation detail of `HomeController`: an integration test (S1 and S3) must watch it for each targeted SH3D version. The final `setModified(true)` keeps at least the current behaviour if this wiring disappears.
 
-## 4. Mécanismes écartés
+## 4. Rejected mechanisms
 
-- **Écouteur `MODIFIED` qui remet true tant qu'un compteur est non nul** (S5). L'écouteur ne voit que l'événement, pas sa cause. Annulation et enregistrement passent tous deux par `setModified(false)`. Le compteur ne retombe donc jamais à zéro, sauf à intercepter `UNDO`/`REDO` pour marquer « dans une annulation ». L'appel imbriqué inverse l'ordre des événements pour les écouteurs suivants (`PropertyChangeSupport`). Les écouteurs de SH3D relisent `home.isModified()` et s'en tirent ; un écouteur qui se fierait à `getNewValue()` finirait faux (inféré).
-- **`setModified(true)` dans une enveloppe des actions `UNDO`/`REDO`** (S4). Correct, mais il faut l'interception (ticket 08) et un indicateur « distant non enregistré » à effacer sur le bon `false`. Remarque pour le ticket 08 : les menus et barres d'outils capturent l'instance d'action au moment de leur construction (`HomePane.java:1405-1413`, `ResourceAction.AbstractDecoratedAction`, `swing/ResourceAction.java:243-249`). Remplacer l'entrée de l'`ActionMap` après coup n'atteint donc pas les menus déjà construits (inféré).
-- **Poster un `UndoableEdit` par opération distante** : il entrerait dans la pile locale. Exclu par le ticket 01.
+- **`MODIFIED` listener that sets true back while a counter is non-zero** (S5). The listener only sees the event, not its cause. Undo and save both go through `setModified(false)`. The counter therefore never drops back to zero, unless `UNDO`/`REDO` are intercepted to mark "inside an undo". The nested call reverses the order of events for the following listeners (`PropertyChangeSupport`). SH3D's listeners re-read `home.isModified()` and get by; a listener relying on `getNewValue()` would end up wrong (inferred).
+- **`setModified(true)` in a wrapper of the `UNDO`/`REDO` actions** (S4). Correct, but it needs the interception (ticket 08) and a "remote unsaved" flag to clear on the right `false`. Note for ticket 08: menus and toolbars capture the action instance when they are built (`HomePane.java:1405-1413`, `ResourceAction.AbstractDecoratedAction`, `swing/ResourceAction.java:243-249`). Replacing the `ActionMap` entry afterwards therefore does not reach menus already built (inferred).
+- **Posting an `UndoableEdit` per remote operation**: it would enter the local stack. Excluded by ticket 01.
 
-## 5. Course à l'enregistrement (§6 du résumé)
+## 5. Save race (§6 of the summary)
 
-- `save(String, …)` clone la maison dans l'EDT (`HomeController.java:2584`). L'écriture a lieu dans une tâche (`:2593-2600`). `updateSavedHome` passe par `invokeLater` (`:2636-2656`) (lu).
-- Pendant ce temps, l'EDT tourne. Le dialogue de progression est modal et n'apparaît qu'après 200 ms (`swing/ThreadedTaskPanel.java:132-168`). Les opérations distantes continuent donc d'être appliquées (inféré).
-- Une opération appliquée après le clone n'est pas dans le fichier. Le `setModified(false)` final l'efface pourtant de l'indicateur, quel que soit le mécanisme (inféré).
-- Aucun événement de modèle ne marque le début de l'enregistrement. Le clone n'a pas d'écouteur (`Home.java:444`) (lu). Le plugin ne peut le détecter qu'en interceptant `SAVE`, `SAVE_AS`, `SAVE_AND_COMPRESS` et `SAVE_AS_AND_COMPRESS`, avec la même technique que `UNDO` au ticket 08. Il noterait le numéro de la dernière opération distante appliquée, puis rebasculerait au `false` final si ce numéro a avancé.
-- La fermeture avec « Enregistrer » passe par `close()` (`:2498-2502`), appelée aussi par `windowClosing` (`HomeFramePane.java:207-209`), et pas par l'action `SAVE`. Après l'enregistrement, la fenêtre se ferme : chez l'invité, `destroy()` réécrit la copie locale (ticket 07) ; chez l'hôte, les opérations de cette fenêtre de temps manquent au fichier (inféré).
+- `save(String, …)` clones the home in the EDT (`HomeController.java:2584`). The write happens in a task (`:2593-2600`). `updateSavedHome` goes through `invokeLater` (`:2636-2656`) (read).
+- Meanwhile, the EDT runs. The progress dialog is modal and only appears after 200 ms (`swing/ThreadedTaskPanel.java:132-168`). Remote operations therefore keep being applied (inferred).
+- An operation applied after the clone is not in the file. The final `setModified(false)` still erases it from the flag, whatever the mechanism (inferred).
+- No model event marks the start of the save. The clone has no listener (`Home.java:444`) (read). The plugin can only detect it by intercepting `SAVE`, `SAVE_AS`, `SAVE_AND_COMPRESS` and `SAVE_AS_AND_COMPRESS`, with the same technique as `UNDO` in ticket 08. It would record the number of the last remote operation applied, then toggle again on the final `false` if that number has moved.
+- Closing with "Save" goes through `close()` (`:2498-2502`), also called by `windowClosing` (`HomeFramePane.java:207-209`), and not through the `SAVE` action. After the save, the window closes: on the guest, `destroy()` rewrites the local copy (ticket 07); on the host, the operations of this time window are missing from the file (inferred).
 
-## 6. Effets sur la fermeture et la récupération (inféré des lectures du §1)
+## 6. Effects on closing and recovery (inferred from the readings of §1)
 
-- **Fermeture d'une fenêtre** : « Enregistrer ? » tant qu'une opération distante n'est pas enregistrée, même après Ctrl+Z de toutes les modifications locales.
-- **Quitter** : `exit()` demande confirmation dès qu'une maison est modifiée. Sur macOS, si une seule maison est modifiée, elle passe par `close()` et « Enregistrer ? ».
-- **Titre** : `*` (ou point de la case de fermeture sur macOS) tant que `modified` est vrai.
-- **Récupération automatique** : la maison modifiée est clonée et écrite à chaque tick (`AutoRecoveryManager.java:312`). Le `.recovered` couvre donc les opérations distantes jusqu'à l'enregistrement, puis disparaît au tick suivant. La copie locale de l'invité, écrite toutes les 5 min, remet `modified` à false. Entre deux opérations distantes, un tick de récupération peut donc supprimer le `.recovered` : la copie locale est alors à jour.
-- **Fermeture automatique de la première maison vierge** (`SweetHome3D.java:448-450, 671-676`) : son écouteur se désinscrit au premier événement `MODIFIED`. Une maison qui reçoit des opérations distantes n'est donc plus fermée automatiquement.
+- **Closing a window**: "Save?" as long as a remote operation is not saved, even after Ctrl+Z of all local modifications.
+- **Quit**: `exit()` asks for confirmation as soon as a home is modified. On macOS, if a single home is modified, it goes through `close()` and "Save?".
+- **Title**: `*` (or the dot in the close box on macOS) as long as `modified` is true.
+- **Auto-recovery**: the modified home is cloned and written on every tick (`AutoRecoveryManager.java:312`). The `.recovered` therefore covers remote operations until the save, then disappears at the next tick. The guest's local copy, written every 5 min, sets `modified` back to false. Between two remote operations, a recovery tick can therefore delete the `.recovered`: the local copy is then up to date.
+- **Automatic close of the first blank home** (`SweetHome3D.java:448-450, 671-676`): its listener unregisters on the first `MODIFIED` event. A home receiving remote operations is therefore no longer closed automatically.

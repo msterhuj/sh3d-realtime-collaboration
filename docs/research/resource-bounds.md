@@ -1,188 +1,188 @@
-# Bornes de ressources des contenus reçus
+# Resource bounds of received contents
 
-Recherche du 2026-12-05 pour le ticket `14-bornes-ressources`. Menace : un participant authentifié envoie un contenu qui épuise la mémoire, le disque ou le temps du récepteur sans rien exécuter : zip à fort taux de compression, très grand nombre d'entrées, image aux dimensions énormes dans un petit fichier, OBJ de centaines de Mo, maison entière à l'arrivée.
+Research of 2026-12-05 for ticket `14-resource-bounds`. Threat: an authenticated participant sends a content that exhausts the receiver's memory, disk or time without executing anything: zip with a high compression ratio, very large number of entries, image with huge dimensions in a small file, OBJ of hundreds of MB, whole home at arrival.
 
-Sources :
-- archive officielle `SweetHome3D-7.6.1-src.zip` (SourceForge, SHA-256 `b82de760…beee6`). Chemins relatifs à `src/com/eteks/sweethome3d/` sauf mention contraire, numéros de ligne de 7.6.1. Réglages de tas : `build.xml`, `install/` ;
-- Java 3D : `TextureLoader` de `j3dutils`, dépôt `hharrison/java3d-utils`, branche `master` (1.6.2), `src/com/sun/j3d/utils/image/TextureLoader.java`. SH3D embarque `lib/java3d-1.6/j3dutils.jar` 1.6.2a (manifeste) ;
-- JDK : `src.zip` d'OpenJDK 21.0.1 (`java.desktop/com/sun/imageio/plugins/{png,jpeg,wbmp}/…`, `java.desktop/javax/imageio/ImageIO.java`, `java.base/java/util/zip/ZipInputStream.java`) ;
-- corpus réels, téléchargés le 2026-12-05 : les 1 330 zips de modèles listés sur [sweethome3d.com/freeModels.jsp](https://www.sweethome3d.com/freeModels.jsp) (128 Mo ; 26 zips `reallusion/` sont servis tronqués à 256 Kio et ont été écartés, reste 1 304), et les 11 maisons `.sh3d` de [la galerie](https://www.sweethome3d.com/gallery.jsp) (5,9 à 74,9 Mo).
+Sources:
+- official archive `SweetHome3D-7.6.1-src.zip` (SourceForge, SHA-256 `b82de760…beee6`). Paths relative to `src/com/eteks/sweethome3d/` unless stated otherwise, line numbers from 7.6.1. Heap settings: `build.xml`, `install/`;
+- Java 3D: `TextureLoader` from `j3dutils`, repository `hharrison/java3d-utils`, branch `master` (1.6.2), `src/com/sun/j3d/utils/image/TextureLoader.java`. SH3D embeds `lib/java3d-1.6/j3dutils.jar` 1.6.2a (manifest);
+- JDK: OpenJDK 21.0.1's `src.zip` (`java.desktop/com/sun/imageio/plugins/{png,jpeg,wbmp}/…`, `java.desktop/javax/imageio/ImageIO.java`, `java.base/java/util/zip/ZipInputStream.java`);
+- real corpora, downloaded on 2026-12-05: the 1,330 model zips listed on [sweethome3d.com/freeModels.jsp](https://www.sweethome3d.com/freeModels.jsp) (128 MB; 26 `reallusion/` zips are served truncated at 256 KiB and were set aside, leaving 1,304), and the 11 `.sh3d` homes of [the gallery](https://www.sweethome3d.com/gallery.jsp) (5.9 to 74.9 MB).
 
-Complète `sh3d-contents.md` (§5 : recréation par `TemporaryURLContent` ; §9 : « borner les tailles annoncées »), `xml-hardening.md` et `absolute-urls-in-models.md` (zip toujours reconstruit par le récepteur, passe de contrôle par entrée), sans les répéter.
+Complements `sh3d-contents.md` (§5: re-creation through `TemporaryURLContent`; §9: "bound the announced sizes"), `xml-hardening.md` and `absolute-urls-in-models.md` (zip always rebuilt by the receiver, per-entry check pass), without repeating them.
 
-Étiquettes : **mesuré** = exécuté ici ; **lu** = lu dans la source citée ; **inféré** = conclusion tirée de la lecture, non exécutée. Environnement des mesures : macOS arm64. Corpus, en-têtes d'image et zips : OpenJDK 21.0.1, JDK seul. Chargeurs : Corretto 17.0.9, avec `OBJLoader`, `DAELoader`, `TextureManager` et `ModelManager` de SH3D 7.6.1 **compilés depuis les sources** (`--release 8`), les jars Java 3D 1.6.2a et les natifs JOGL `lib/java3d-1.6/macosx` de l'archive. **Java 8 n'a pas été exécuté** (le JDK 8 local est x86_64 et la machine n'a pas Rosetta). Les durées valent pour cette machine.
+Labels: **measured** = executed here; **read** = read in the cited source; **inferred** = conclusion drawn from reading, not executed. Measurement environment: macOS arm64. Corpora, image headers and zips: OpenJDK 21.0.1, JDK alone. Loaders: Corretto 17.0.9, with `OBJLoader`, `DAELoader`, `TextureManager` and `ModelManager` from SH3D 7.6.1 **compiled from source** (`--release 8`), the Java 3D 1.6.2a jars and the JOGL natives `lib/java3d-1.6/macosx` from the archive. **Java 8 was not executed** (the local JDK 8 is x86_64 and the machine has no Rosetta). The durations hold for this machine.
 
-## Résumé
+## Summary
 
-1. **SH3D ne borne rien à la réception** (lu). Chargeurs, `TextureManager`, `IconManager`, `PlanComponent` et `DefaultHomeInputStream` lisent et décodent sans limite de taille, d'entrées ni de dimensions. Seuls les **assistants d'import** lisent les dimensions dans l'en-tête et *proposent* de réduire une image : texture au-delà de 640² px, image de fond au-delà de 10 Mpx. L'utilisateur peut garder l'original. Aucun gestionnaire d'exceptions non rattrapées n'est installé.
-2. **Une image énorme tient dans un petit fichier, et l'en-tête suffit à la mesurer** (mesuré). Un PNG de 216 Ko se décode en 8192² px, un de 819 Ko en 16384² px (805 Mo en RVB). La lecture d'en-tête par `ImageReader` (même choix de lecteur qu'`ImageIO.read`) coûte 0,3 ms, quelle que soit la taille annoncée, y compris 65000² en JPEG. Au-delà d'environ 2³¹ octets de pixels, le JDK échoue vite, en 50 ms : `IllegalArgumentException: Invalid scanline stride` sous 17, que `ImageIO.read` enveloppe en `IIOException` sous 21. Entre « trop pour le tas » et 2³¹, il va à l'`OutOfMemoryError`.
-3. **Le coût d'une texture dépend du redimensionnement en puissance de 2 de Java 3D** (lu, mesuré). `TextureLoader` arrondit chaque côté à la puissance de 2 la plus proche et recopie l'image. 4096² et 4500² se chargent avec un tas de 304 Mio. 6144² (porté à 8192²) passe avec 640 Mio mais pas avec 400. 8000² échoue avec 640 Mio, 10000² et 12000² passent avec 1 Gio. 14000² (porté à 16384²) échoue même avec 2 Go.
-4. **Le tas d'un chargeur n'est pas proportionnel aux octets** (mesuré). Tas minimal pour charger : un OBJ réel de 48,6 Mo (galerie) entre 128 et 192 Mio, soit environ 4 fois sa taille ; un Collada réel de 11,8 Mo moins de 64 Mio (moins de 5,4 fois) ; un arbre OBJ de 8,8 Mo entre 128 et 192 Mio (15 à 22 fois). Sur ce dernier modèle, multiplié : 35 Mo passent avec 640 Mio, 44 Mo non ; 62 Mo passent avec 1 Gio, 70 Mo non ; 123 Mo passent avec 2 Go, 141 Mo non. Durée : 35 à 160 ms/Mo.
-5. **Un `OutOfMemoryError` dans un chargeur n'arrête pas SH3D, mais bloque le contenu** (mesuré). Le fil du chargeur meurt avec une trace sur la sortie d'erreur. L'observateur n'est jamais rappelé, ni `modelUpdated` ni `modelError`. L'EDT continue et le modèle suivant se charge. L'entrée reste dans `loadingModelObservers` : toute nouvelle demande du même contenu attend indéfiniment (lu, `ModelManager.java:773-777`).
-6. **Les contenus légitimes sont petits, avec de rares exceptions** (mesuré). Catalogue par défaut : contenu max 5,6 Mo, 7 entrées, images ≤ 1500 px de côté (0,93 Mpx). 1 304 zips du site : max 8,9 Mo, 16 entrées, 1,05 Mpx. Galerie : maison max 183 Mo décompressés, 358 contenus, contenu max 48,8 Mo (OBJ de 48,6 Mo), 18 entrées, image max 10177×4951 (50,4 Mpx), noms ≤ 87 octets. Taux de compression légitime ≤ 12,4 par entrée.
-7. **Le zip n'est plus un vecteur si le fil transporte des octets décompressés** (inféré du ticket 12, mesuré pour le coût). Le récepteur reconstruit toujours le zip à partir des entrées reçues. Il compte donc les octets réels au fil de l'eau, et le taux de compression n'existe pas. Si un zip d'un pair devait un jour être décompressé (maison envoyée en `.sh3d` à l'arrivée), on arrête la décompression à la borne : 64 Mio extraits d'une bombe de 1 Mo (taux 1029) en 130 ms. Aucune borne de taux n'est nécessaire.
-8. **Bornes retenues** (§4) : 64 Mio et 256 entrées par contenu, noms ≤ 1 024 octets, 2²⁶ px (67 Mpx) par image, et par session 1 Gio et 4 096 contenus reçus. Elles laissent passer tout le catalogue, les 1 304 zips et les 11 maisons de la galerie. Elles sont fixes, donc identiques chez tous et vérifiables par l'émetteur. Aucune borne de temps : les chargeurs ne sont pas interruptibles, et le temps découle des tailles.
-9. **Limite assumée** : avec ces bornes, un contenu hostile ou extrême peut encore provoquer un `OutOfMemoryError` transitoire chez un récepteur à petit tas. C'est le cas d'un OBJ très dense de 40 à 64 Mio sur un tas de 640 Mio ou 1 Gio, ou d'une image de 40 à 67 Mpx sur un tas de 640 Mio. Avec 2 Go, les deux passent (mesuré). Pour l'empêcher sans refuser l'OBJ de 48,6 Mo de la galerie, il faudrait compter la géométrie (§5.2), pas les octets.
+1. **SH3D bounds nothing on reception** (read). Loaders, `TextureManager`, `IconManager`, `PlanComponent` and `DefaultHomeInputStream` read and decode without any limit on size, entries or dimensions. Only the **import wizards** read the dimensions in the header and *offer* to reduce an image: texture beyond 640² px, background image beyond 10 Mpx. The user can keep the original. No uncaught exception handler is installed.
+2. **A huge image fits in a small file, and the header is enough to measure it** (measured). A 216 KB PNG decodes to 8192² px, an 819 KB one to 16384² px (805 MB in RGB). Reading the header through `ImageReader` (same reader choice as `ImageIO.read`) costs 0.3 ms, whatever the announced size, including 65000² in JPEG. Beyond about 2³¹ bytes of pixels, the JDK fails fast, in 50 ms: `IllegalArgumentException: Invalid scanline stride` on 17, which `ImageIO.read` wraps in an `IIOException` on 21. Between "too much for the heap" and 2³¹, it goes to `OutOfMemoryError`.
+3. **The cost of a texture depends on Java 3D's power-of-2 resizing** (read, measured). `TextureLoader` rounds each side to the nearest power of 2 and copies the image. 4096² and 4500² load with a 304 MiB heap. 6144² (brought to 8192²) passes with 640 MiB but not with 400. 8000² fails with 640 MiB, 10000² and 12000² pass with 1 GiB. 14000² (brought to 16384²) fails even with 2 GB.
+4. **A loader's heap is not proportional to bytes** (measured). Minimum heap to load: a real 48.6 MB OBJ (gallery) between 128 and 192 MiB, i.e. about 4 times its size; a real 11.8 MB Collada under 64 MiB (under 5.4 times); an 8.8 MB OBJ tree between 128 and 192 MiB (15 to 22 times). On this last model, multiplied: 35 MB passes with 640 MiB, 44 MB does not; 62 MB passes with 1 GiB, 70 MB does not; 123 MB passes with 2 GB, 141 MB does not. Duration: 35 to 160 ms/MB.
+5. **An `OutOfMemoryError` in a loader does not stop SH3D, but blocks the content** (measured). The loader thread dies with a trace on standard error. The observer is never called back, neither `modelUpdated` nor `modelError`. The EDT goes on and the next model loads. The entry stays in `loadingModelObservers`: any new request for the same content waits forever (read, `ModelManager.java:773-777`).
+6. **Legitimate contents are small, with rare exceptions** (measured). Default catalog: content max 5.6 MB, 7 entries, images ≤ 1500 px per side (0.93 Mpx). 1,304 zips from the site: max 8.9 MB, 16 entries, 1.05 Mpx. Gallery: home max 183 MB uncompressed, 358 contents, content max 48.8 MB (48.6 MB OBJ), 18 entries, image max 10177×4951 (50.4 Mpx), names ≤ 87 bytes. Legitimate compression ratio ≤ 12.4 per entry.
+7. **The zip is no longer a vector if the wire carries uncompressed bytes** (inferred from ticket 12, measured for the cost). The receiver always rebuilds the zip from the received entries. It therefore counts the real bytes as they come, and the compression ratio does not exist. If a peer's zip ever had to be decompressed (home sent as `.sh3d` at arrival), decompression stops at the bound: 64 MiB extracted from a 1 MB bomb (ratio 1029) in 130 ms. No ratio bound is needed.
+8. **Chosen bounds** (§4): 64 MiB and 256 entries per content, names ≤ 1,024 bytes, 2²⁶ px (67 Mpx) per image, and per session 1 GiB and 4,096 received contents. They let through the whole catalog, the 1,304 zips and the 11 gallery homes. They are fixed, hence identical for everyone and checkable by the sender. No time bound: loaders cannot be interrupted, and time follows from sizes.
+9. **Accepted limit**: with these bounds, a hostile or extreme content can still cause a transient `OutOfMemoryError` at a receiver with a small heap. This is the case of a very dense 40 to 64 MiB OBJ on a 640 MiB or 1 GiB heap, or of a 40 to 67 Mpx image on a 640 MiB heap. With 2 GB, both pass (measured). Preventing it without rejecting the gallery's 48.6 MB OBJ would require counting geometry (§5.2), not bytes.
 
-**Recommandation** : contrôler aux trois points du §4.2 : annonce, réception, passe par entrée avant la `TemporaryURLContent`, cette dernière partagée avec les tickets 11 et 12. Environ 50 lignes plus une table de tests. Coût à la réception : environ 0,2 s pour un contenu de 64 Mio, 0,3 ms par image.
+**Recommendation**: check at the three points of §4.2: announcement, reception, per-entry pass before the `TemporaryURLContent`, the latter shared with tickets 11 and 12. About 50 lines plus a test table. Cost at reception: about 0.2 s for a 64 MiB content, 0.3 ms per image.
 
 ---
 
-## 1. Ce que fait SH3D
+## 1. What SH3D does
 
-### 1.1 Décodage des images : aucune borne
+### 1.1 Image decoding: no bound
 
-Tous ces sites appellent `ImageIO.read` sur le contenu entier, sans lire les dimensions avant (lu) :
+All these sites call `ImageIO.read` on the whole content, without reading the dimensions first (read):
 
-| Site | Contenu | Exceptions rattrapées | Effet d'une image trop grande |
+| Site | Content | Exceptions caught | Effect of an image that is too large |
 |---|---|---|---|
-| `j3d/TextureManager.java:243-298` (`loadTexture`), fil `texturesLoader` (pool de taille = nombre de processeurs) | textures des murs, sols, meubles… | `IOException` → `errorTexture` ; `RuntimeException` relancée sauf `ImageException` de Java 3D (l. 286-296) | `OutOfMemoryError`, ou `IllegalArgumentException` (> 2³¹ o) sous 17 : la tâche meurt et les observateurs ne sont jamais notifiés (inféré, même structure que §1.3). Sous 21, l'`IllegalArgumentException` arrive enveloppée en `IIOException` (§2.1) : `errorTexture` |
-| `j3d/OBJLoader.java:1821-1846`, `j3d/DAELoader.java:663-690`, `j3d/Max3DSLoader.java:1363-1369` | textures référencées par le modèle (`map_Kd`, `init_from`, `MATERIAL_MAPNAME`) | `IOException` ignorée ; `RuntimeException` relancée sauf `ImageException` | sous 17, `IllegalArgumentException` remonte jusqu'à `ModelManager`, qui la prend pour un échec de chargeur et passe au suivant (l. 1003-1018) : le modèle échoue sur les quatre chargeurs. Sous 21, la texture est ignorée. `OutOfMemoryError` : §1.3 |
-| `swing/IconManager.java:203-226` (`createIcon`) | icônes de meubles | `IOException` → icône d'erreur | décodage complet, puis mise à l'échelle |
-| `swing/PlanComponent.java:2618-2643` (`readBackgroundImage`), fil `backgroundImageLoader` | image de fond du plan (`Home`, `Level`) | `IOException` → image 1×1 | décodage complet plus une copie ARGB sous macOS. Le cache reste `null` après un échec, si bien que chaque repeinte relance une tâche (l. 2557-2567, inféré). En mode impression ou export, la lecture a lieu dans le fil appelant (l. 2580-2582) |
-| `j3d/Ground3D.java` | texture du sol | — | même schéma (non détaillé) |
+| `j3d/TextureManager.java:243-298` (`loadTexture`), thread `texturesLoader` (pool size = number of processors) | textures of walls, floors, furniture… | `IOException` → `errorTexture`; `RuntimeException` rethrown except Java 3D's `ImageException` (l. 286-296) | `OutOfMemoryError`, or `IllegalArgumentException` (> 2³¹ B) on 17: the task dies and the observers are never notified (inferred, same structure as §1.3). On 21, the `IllegalArgumentException` arrives wrapped in an `IIOException` (§2.1): `errorTexture` |
+| `j3d/OBJLoader.java:1821-1846`, `j3d/DAELoader.java:663-690`, `j3d/Max3DSLoader.java:1363-1369` | textures referenced by the model (`map_Kd`, `init_from`, `MATERIAL_MAPNAME`) | `IOException` ignored; `RuntimeException` rethrown except `ImageException` | on 17, `IllegalArgumentException` goes up to `ModelManager`, which takes it for a loader failure and moves to the next (l. 1003-1018): the model fails on all four loaders. On 21, the texture is ignored. `OutOfMemoryError`: §1.3 |
+| `swing/IconManager.java:203-226` (`createIcon`) | furniture icons | `IOException` → error icon | full decoding, then scaling |
+| `swing/PlanComponent.java:2618-2643` (`readBackgroundImage`), thread `backgroundImageLoader` | plan background image (`Home`, `Level`) | `IOException` → 1×1 image | full decoding plus an ARGB copy on macOS. The cache stays `null` after a failure, so each repaint relaunches a task (l. 2557-2567, inferred). In print or export mode, the reading happens in the calling thread (l. 2580-2582) |
+| `j3d/Ground3D.java` | ground texture | — | same pattern (not detailed) |
 
-Seuls les assistants d'import mesurent d'abord. Tous deux appellent `SwingTools.getImageSizeInPixels` (`swing/SwingTools.java:1076-1095`), qui fait `ImageIO.getImageReaders(stream)` puis `getWidth`/`getHeight` sur l'index minimal : c'est la technique retenue au §4.3.
-- `swing/ImportedTextureWizardStepsPanel.java:96-98, 646-650` : au-delà de 640×640 px, l'assistant **propose** de ramener l'image à 512 px de côté. Les choix sont « réduire », « garder » (par défaut) et « annuler ».
-- `swing/BackgroundImageWizardStepsPanel.java:98-99, 511-514` : au-delà de 10 Mpx, il propose 8 Mpx, avec les mêmes choix.
+Only the import wizards measure first. Both call `SwingTools.getImageSizeInPixels` (`swing/SwingTools.java:1076-1095`), which does `ImageIO.getImageReaders(stream)` then `getWidth`/`getHeight` on the minimum index: this is the technique chosen in §4.3.
+- `swing/ImportedTextureWizardStepsPanel.java:96-98, 646-650`: beyond 640×640 px, the wizard **offers** to bring the image down to 512 px per side. The choices are "reduce", "keep" (default) and "cancel".
+- `swing/BackgroundImageWizardStepsPanel.java:98-99, 511-514`: beyond 10 Mpx, it offers 8 Mpx, with the same choices.
 
-Une maison peut donc contenir légitimement des images plus grandes : la galerie en a une de 50,4 Mpx (§3).
+A home can therefore legitimately contain larger images: the gallery has one of 50.4 Mpx (§3).
 
-### 1.2 Java 3D : copie en puissance de 2
+### 1.2 Java 3D: power-of-2 copy
 
-`TextureManager` et les trois chargeurs font `new TextureLoader(image).getTexture()` sans drapeau (lu). Dans `TextureLoader` (lu) :
-- `forcePowerOfTwo = true` par défaut (l. 136). `getTexture` arrondit chaque côté à la puissance de 2 **la plus proche** (`getClosestPowerOf2`, l. 532-534, 915-933), puis crée une image mise à l'échelle (`getScaledImage`, l. 577) et un `ImageComponent2D`.
-- Aucune taille maximale n'existe. Le pic mémoire vaut donc l'image décodée plus une copie aux dimensions arrondies, plus les copies internes de Java 3D.
-- `TextureManager.shareTexture` calcule en plus un `int[]` de tous les pixels pour comparer les textures (`getImageBits`, l. 460-493).
+`TextureManager` and the three loaders do `new TextureLoader(image).getTexture()` without flags (read). In `TextureLoader` (read):
+- `forcePowerOfTwo = true` by default (l. 136). `getTexture` rounds each side to the **nearest** power of 2 (`getClosestPowerOf2`, l. 532-534, 915-933), then creates a scaled image (`getScaledImage`, l. 577) and an `ImageComponent2D`.
+- No maximum size exists. The memory peak is therefore the decoded image plus a copy at the rounded dimensions, plus Java 3D's internal copies.
+- `TextureManager.shareTexture` also computes an `int[]` of all pixels to compare textures (`getImageBits`, l. 460-493).
 
-Mesures sous Corretto 17 (§2.2) : 8192² exact passe avec 640 Mio, alors que 8000², porté à 8192², échoue. Le coût dépend donc des dimensions arrondies, pas seulement des pixels du fichier.
+Measurements on Corretto 17 (§2.2): exact 8192² passes with 640 MiB, whereas 8000², brought to 8192², fails. The cost therefore depends on the rounded dimensions, not only on the file's pixels.
 
-### 1.3 Chargement des modèles : pas de borne, pas d'interruption, pas de rattrapage des `Error`
+### 1.3 Model loading: no bound, no interruption, no catching of `Error`s
 
-- `ModelManager.loadModel(Content, boolean, ModelObserver)` (`j3d/ModelManager.java:745-818`) : les chargements asynchrones passent par un pool fixe de N fils, N étant le nombre de processeurs (l. 771). La tâche ne rattrape que `IOException` (l. 804). Une `Error` (`OutOfMemoryError`) ou une `RuntimeException` qui sort de `loadModel(Content)` tue le fil et laisse `loadingModelObservers` rempli. Les demandes suivantes du même contenu s'y ajoutent sans jamais être servies (l. 773-777) (lu).
-- `loadModel(Content)` (l. 914-1030) ne rattrape qu'`IllegalArgumentException`, `IncorrectFormatException`, `ParsingErrorException`, `IOException` et `ImageException` (lu).
-- Aucun délai ni point d'annulation : les chargeurs lisent jusqu'au bout (lu). Un plugin ne peut pas interrompre un chargement lancé par SH3D (inféré : pas de `Thread.stop` utilisable, et aucun test d'interruption dans les chargeurs).
-- Pas de `Thread.setDefaultUncaughtExceptionHandler` ni de `sun.awt.exception.handler` dans les sources (recherche, lu). Les seuls `catch (OutOfMemoryError …)` sont dans `PhotoPanel`, `PhotosPanel` et `VideoPanel`, pour le rendu de photos.
-- L'import d'un modèle n'affiche aucun avertissement de taille (`ImportedFurnitureWizardStepsPanel`, aucune comparaison de taille de fichier, lu).
+- `ModelManager.loadModel(Content, boolean, ModelObserver)` (`j3d/ModelManager.java:745-818`): asynchronous loads go through a fixed pool of N threads, N being the number of processors (l. 771). The task only catches `IOException` (l. 804). An `Error` (`OutOfMemoryError`) or a `RuntimeException` that leaves `loadModel(Content)` kills the thread and leaves `loadingModelObservers` filled. Subsequent requests for the same content are added there without ever being served (l. 773-777) (read).
+- `loadModel(Content)` (l. 914-1030) only catches `IllegalArgumentException`, `IncorrectFormatException`, `ParsingErrorException`, `IOException` and `ImageException` (read).
+- No timeout or cancellation point: loaders read to the end (read). A plugin cannot interrupt a load started by SH3D (inferred: no usable `Thread.stop`, and no interruption check in the loaders).
+- No `Thread.setDefaultUncaughtExceptionHandler` nor `sun.awt.exception.handler` in the sources (search, read). The only `catch (OutOfMemoryError …)` are in `PhotoPanel`, `PhotosPanel` and `VideoPanel`, for photo rendering.
+- Importing a model displays no size warning (`ImportedFurnitureWizardStepsPanel`, no file size comparison, read).
 
-### 1.4 Zips et maison entière
+### 1.4 Zips and whole home
 
-- `DefaultHomeInputStream` recopie tout le flux dans un fichier temporaire. Elle relit ensuite chaque entrée pour valider le zip (`isZipFileValidUsingInputStream`, l. 390-420 ; `ZipFile` en repli, l. 422-449), sans borne de taille ni d'entrées (lu).
-- `ZipInputStream` ne compare la taille décompressée à celle déclarée qu'**à la fin** de l'entrée (`readEnd`, `ZipInputStream.java:611-622` en 21, lu). La taille annoncée dans un en-tête ne protège donc de rien : il faut compter soi-même.
+- `DefaultHomeInputStream` copies the whole stream into a temporary file. It then re-reads each entry to validate the zip (`isZipFileValidUsingInputStream`, l. 390-420; `ZipFile` as a fallback, l. 422-449), without any bound on size or entries (read).
+- `ZipInputStream` only compares the uncompressed size with the declared one **at the end** of the entry (`readEnd`, `ZipInputStream.java:611-622` in 21, read). The size announced in a header therefore protects against nothing: one has to count oneself.
 
-### 1.5 Tas maximal selon l'installation (lu)
+### 1.5 Maximum heap depending on the installation (read)
 
-| Installation | Tas max | Source |
+| Installation | Max heap | Source |
 |---|---|---|
-| Windows 32 bits (Java 8) | 640 Mio | `install/windows/installerLaunch4j-x86.xml:52` |
-| Windows 64 bits | 2 048 Mio, avec `maxHeapPercent` 50 | `installerLaunch4j-x64.xml:53-54` (règle de choix entre les deux propre à launch4j, non vérifiée) |
-| Linux 32 bits, portable | 1 024 Mio | `install/linux/SweetHome3D:11`, `install/portable/*:11` |
-| Linux 64 bits | 2 Gio | `build.xml:1429` remplace `-Xmx1024m` par `-Xmx2g` |
-| macOS | 2 000 Mio | `install/macosx/Sweet Home 3D/Contents/app/SweetHome3D.cfg` |
+| 32-bit Windows (Java 8) | 640 MiB | `install/windows/installerLaunch4j-x86.xml:52` |
+| 64-bit Windows | 2,048 MiB, with `maxHeapPercent` 50 | `installerLaunch4j-x64.xml:53-54` (launch4j's own rule for choosing between the two, not checked) |
+| 32-bit Linux, portable | 1,024 MiB | `install/linux/SweetHome3D:11`, `install/portable/*:11` |
+| 64-bit Linux | 2 GiB | `build.xml:1429` replaces `-Xmx1024m` with `-Xmx2g` |
+| macOS | 2,000 MiB | `install/macosx/Sweet Home 3D/Contents/app/SweetHome3D.cfg` |
 
-Le plus petit tas réaliste est donc 640 Mio, partagé avec la maison ouverte, la vue 3D et le plugin.
+The smallest realistic heap is therefore 640 MiB, shared with the open home, the 3D view and the plugin.
 
-## 2. Mesures des cas hostiles
+## 2. Measurements of hostile cases
 
-### 2.1 Images : en-tête contre décodage
+### 2.1 Images: header versus decoding
 
-Images PNG générées en flux (RVB 8 bits, filtre « Up », lignes identiques), et JPEG réel 16×16 dont les dimensions du `SOF0` sont réécrites. Programme JDK seul plus `TextureManager` de SH3D. Chaque ligne est une JVM neuve.
+PNG images generated as a stream (8-bit RGB, "Up" filter, identical rows), and a real 16×16 JPEG whose `SOF0` dimensions are rewritten. JDK-only program plus SH3D's `TextureManager`. Each row is a fresh JVM.
 
-| Fichier | Taille | En-tête (×1000) | `ImageIO.read` 640 Mio / 1 Gio / 2 Go | `TextureManager.loadTexture` 640 Mio / 1 Gio / 2 Go |
+| File | Size | Header (×1000) | `ImageIO.read` 640 MiB / 1 GiB / 2 GB | `TextureManager.loadTexture` 640 MiB / 1 GiB / 2 GB |
 |---|---|---|---|---|
-| PNG 2048² | 17 Ko | 360 ms | OK 0,1 s | OK 0,3 s |
-| PNG 4096² | 59 Ko | — | OK 0,23 s | OK 0,5 s (passe aussi avec 304 Mio) |
-| PNG 6144² | 0,1 Mo | — | — | OK 1,1 s / — / — (échoue avec 400 Mio) |
-| PNG 8000² | 0,2 Mo | — | — | **OOM** / — / — |
-| PNG 8192² | 216 Ko | — | OK 0,75 s | OK 1,0 s (les 3 tas) |
-| PNG 10000², 12000² | 0,3–0,4 Mo | — | — | **OOM** / OK 1,7–2,1 s / OK |
-| PNG 14000² | 0,6 Mo | — | — / — / OK 2,0 s | **OOM** (les 3 tas) |
-| PNG 16384² | 819 Ko | 337 ms | `IIOException` / OK 2,7 s / OK 2,7 s | `errorTexture` / **OOM** / **OOM** |
-| PNG 30000² | 2,7 Mo | 335 ms | `IllegalArgumentException` en 50 ms | idem |
-| JPEG annonçant 30000² | 631 o | 317 ms | `IllegalArgumentException` en 52 ms | idem |
-| JPEG annonçant 65000² | 631 o | 322 ms | — | — |
+| PNG 2048² | 17 KB | 360 ms | OK 0.1 s | OK 0.3 s |
+| PNG 4096² | 59 KB | — | OK 0.23 s | OK 0.5 s (also passes with 304 MiB) |
+| PNG 6144² | 0.1 MB | — | — | OK 1.1 s / — / — (fails with 400 MiB) |
+| PNG 8000² | 0.2 MB | — | — | **OOM** / — / — |
+| PNG 8192² | 216 KB | — | OK 0.75 s | OK 1.0 s (all 3 heaps) |
+| PNG 10000², 12000² | 0.3–0.4 MB | — | — | **OOM** / OK 1.7–2.1 s / OK |
+| PNG 14000² | 0.6 MB | — | — / — / OK 2.0 s | **OOM** (all 3 heaps) |
+| PNG 16384² | 819 KB | 337 ms | `IIOException` / OK 2.7 s / OK 2.7 s | `errorTexture` / **OOM** / **OOM** |
+| PNG 30000² | 2.7 MB | 335 ms | `IllegalArgumentException` in 50 ms | same |
+| JPEG announcing 30000² | 631 B | 317 ms | `IllegalArgumentException` in 52 ms | same |
+| JPEG announcing 65000² | 631 B | 322 ms | — | — |
 
-Lecture :
-- la lecture d'en-tête coûte **0,3 ms** et ne dépend pas de la taille annoncée. `PNGImageReader.getWidth` n'appelle que `readHeader` (`PNGImageReader.java:1548-1553`), et `JPEGImageReader.getWidth` lit jusqu'au `SOF` (`readHeader`, l. 849-856) (lu) ;
-- `ImageIO.read(ImageInputStream)` prend **le premier** lecteur renvoyé par `getImageReaders` et lit l'index 0 (`ImageIO.java:1456-1466` en 21, lu). Sous 21, il enveloppe toute `RuntimeException` du décodage en `IIOException` (l. 1465-1469) ; pas sous 17 (`src.zip` de Corretto 17.0.9, l. 1469-1474). Les colonnes ci-dessus viennent de 17. Sous 21, « `IllegalArgumentException` » devient une `IIOException`, que `TextureManager` transforme en `errorTexture` (inféré). Java 8, 11 et 15 n'ont pas été lus pour ce point. Un contrôle qui fait le même choix mesure exactement ce que SH3D décodera. C'est le même principe d'oracle que pour les URL (ticket 12) ;
-- les 295 images du catalogue ont les mêmes dimensions à l'en-tête et au décodage (mesuré, aucun écart) ;
-- `WBMPImageReaderSpi.canDecodeInput` n'accepte un flux commençant par `00 00` que si la longueur des données correspond aux dimensions (l. 78-122, lu). Une entrée binaire quelconque ne passe donc pas pour une image géante.
+Reading:
+- reading the header costs **0.3 ms** and does not depend on the announced size. `PNGImageReader.getWidth` only calls `readHeader` (`PNGImageReader.java:1548-1553`), and `JPEGImageReader.getWidth` reads up to the `SOF` (`readHeader`, l. 849-856) (read);
+- `ImageIO.read(ImageInputStream)` takes **the first** reader returned by `getImageReaders` and reads index 0 (`ImageIO.java:1456-1466` in 21, read). On 21, it wraps any `RuntimeException` from decoding in an `IIOException` (l. 1465-1469); not on 17 (Corretto 17.0.9's `src.zip`, l. 1469-1474). The columns above come from 17. On 21, "`IllegalArgumentException`" becomes an `IIOException`, which `TextureManager` turns into `errorTexture` (inferred). Java 8, 11 and 15 were not read for this point. A check that makes the same choice measures exactly what SH3D will decode. It is the same oracle principle as for URLs (ticket 12);
+- the 295 catalog images have the same dimensions in the header and at decoding (measured, no discrepancy);
+- `WBMPImageReaderSpi.canDecodeInput` only accepts a stream starting with `00 00` if the data length matches the dimensions (l. 78-122, read). An arbitrary binary entry therefore does not pass for a giant image.
 
-### 2.2 Modèles : tas minimal et durée
+### 2.2 Models: minimum heap and duration
 
-`OBJLoader`/`DAELoader` de SH3D appelés sur une URL `file:` (le chemin de `ModelManager.loadModel(Content)`, sans le post-traitement). « Min » = plus petit `-Xmx` essayé qui réussit.
+SH3D's `OBJLoader`/`DAELoader` called on a `file:` URL (the path of `ModelManager.loadModel(Content)`, without the post-processing). "Min" = smallest `-Xmx` tried that succeeds.
 
-| Modèle | Taille | Tas : échoue / passe | Rapport tas/octets | Durée |
+| Model | Size | Heap: fails / passes | Heap/bytes ratio | Duration |
 |---|---|---|---|---|
-| OBJ de la galerie (`Georgia`, contenu 333, réécrit par `OBJWriter`) | 48,6 Mo | 128 Mio / 192 Mio | ≈ 3 à 4 | 1,75 s |
-| Collada de la galerie (`bedroom`, contenu 93) | 11,8 Mo | — / 64 Mio | < 5,4 | 1,06 s |
-| `japaneseMaple.obj` (zip du site, arbre) | 8,8 Mo | 128 Mio / 192 Mio | ≈ 15 à 22 | 1,4 s |
-| idem ×4 (copies concaténées, indices toujours valides) | 35 Mo | — / 640 Mio | | 2,9 s |
-| ×5 | 44 Mo | 640 Mio / 1 Gio | | 3,2 s |
-| ×7 | 62 Mo | — / 1 Gio | | 3,9 s |
-| ×8 | 70 Mo | 1 Gio / — | | |
-| ×14 | 123 Mo | — / 2 000 Mio | | 6,7 s |
-| ×16 | 141 Mo | 2 000 Mio / — | | |
-| `simple-door-4.obj` (plus gros du catalogue) | 5,6 Mo | — / 1 Gio | | 0,96 s |
+| Gallery OBJ (`Georgia`, content 333, rewritten by `OBJWriter`) | 48.6 MB | 128 MiB / 192 MiB | ≈ 3 to 4 | 1.75 s |
+| Gallery Collada (`bedroom`, content 93) | 11.8 MB | — / 64 MiB | < 5.4 | 1.06 s |
+| `japaneseMaple.obj` (zip from the site, tree) | 8.8 MB | 128 MiB / 192 MiB | ≈ 15 to 22 | 1.4 s |
+| same ×4 (concatenated copies, indices still valid) | 35 MB | — / 640 MiB | | 2.9 s |
+| ×5 | 44 MB | 640 MiB / 1 GiB | | 3.2 s |
+| ×7 | 62 MB | — / 1 GiB | | 3.9 s |
+| ×8 | 70 MB | 1 GiB / — | | |
+| ×14 | 123 MB | — / 2,000 MiB | | 6.7 s |
+| ×16 | 141 MB | 2,000 MiB / — | | |
+| `simple-door-4.obj` (largest in the catalog) | 5.6 MB | — / 1 GiB | | 0.96 s |
 
-Le rapport dépend de la géométrie : nombre de faces par octet, normales absentes recalculées par Java 3D… Un fichier construit pour maximiser les faces par octet fera au moins aussi mal que l'arbre (inféré). Aucune règle en octets ne prédit donc le tas.
+The ratio depends on the geometry: number of faces per byte, missing normals recomputed by Java 3D… A file built to maximize faces per byte will do at least as much harm as the tree (inferred). No rule in bytes therefore predicts the heap.
 
-### 2.3 Effet d'un `OutOfMemoryError` pendant un chargement
+### 2.3 Effect of an `OutOfMemoryError` during a load
 
-Programme : un `javax.swing.Timer` alloue 64 Kio toutes les 10 ms sur l'EDT. `ModelManager.getInstance().loadModel(content, false, observer)` (asynchrone) charge ensuite le 70 Mo ci-dessus avec 640 Mio de tas, puis un meuble du catalogue (mesuré) :
-- `Exception in thread "pool-1-thread-1" java.lang.OutOfMemoryError: Java heap space` sur la sortie d'erreur ;
-- aucun rappel de l'observateur en 20 s ;
-- l'EDT a continué : 1 653 battements, aucune allocation en échec ;
-- le meuble suivant s'est chargé (`modelUpdated`).
+Program: a `javax.swing.Timer` allocates 64 KiB every 10 ms on the EDT. `ModelManager.getInstance().loadModel(content, false, observer)` (asynchronous) then loads the 70 MB above with a 640 MiB heap, then a catalog piece of furniture (measured):
+- `Exception in thread "pool-1-thread-1" java.lang.OutOfMemoryError: Java heap space` on standard error;
+- no observer callback within 20 s;
+- the EDT went on: 1,653 ticks, no failed allocation;
+- the next piece of furniture loaded (`modelUpdated`).
 
-L'OOM est donc transitoire dans ce scénario isolé. Dans une vraie session, toute allocation d'un autre fil pendant le pic peut échouer : EDT, fil réseau du plugin, enregistrement automatique (inféré, non observé ici).
+The OOM is therefore transient in this isolated scenario. In a real session, any allocation by another thread during the peak can fail: EDT, plugin network thread, automatic save (inferred, not observed here).
 
-### 2.4 Zip à fort taux
+### 2.4 High-ratio zip
 
-Une entrée de 1 Gio de zéros, compressée au niveau 9, donne un zip de 1,04 Mo (taux 1029). `ZipInputStream`, avec un compteur qui arrête à 64 Mio : **129 à 131 ms** (mesuré, 3 essais). Le comptage borne donc le coût d'une bombe à celui de la borne elle-même.
+An entry of 1 GiB of zeros, compressed at level 9, gives a 1.04 MB zip (ratio 1029). `ZipInputStream`, with a counter that stops at 64 MiB: **129 to 131 ms** (measured, 3 runs). Counting therefore bounds the cost of a bomb to that of the bound itself.
 
-## 3. Contenus légitimes (mesuré)
+## 3. Legitimate contents (measured)
 
-| Corpus | Contenus | Octets par contenu (décompressés) | Entrées par contenu | Image max | Divers |
+| Corpus | Contents | Bytes per content (uncompressed) | Entries per content | Max image | Misc. |
 |---|---|---|---|---|---|
-| Catalogue par défaut (178 modèles, avec fermeture OBJ + MTL + textures ; dossier entier pour les 84 multi-parties) | 178 | médiane 0,06 Mo, p90 2,4 Mo, **max 5,6 Mo** | **max 7** | 1500×620 (0,93 Mpx) ; côté ≤ 1024 pour les modèles | 295 images, 8 Mo ; taux deflate max 9,0 par fichier |
-| Zips de freeModels.jsp | 1 304 | médiane 0,12 Mo, p99 4,1 Mo, **max 8,9 Mo** | médiane 3, p99 8, **max 16** | 1024×1024 (1,05 Mpx) ; côté p99 912, max 1414 | 952 images ; taux par entrée max 12,4 ; aucune entrée de dossier |
-| Maisons de la galerie | 11 maisons, 2 258 contenus | médiane 0,03 Mo, p99 3,5 Mo, **max 48,8 Mo** | **max 18** | **10177×4951 (50,4 Mpx)**, puis 3508×4961 (17,4 Mpx) ; 4 images > 2²² px | maisons de 19,6 à **183 Mo** décompressés, **≤ 358 contenus**, taux 2,2 à 3,4, `Home.xml` ≤ 0,74 Mo ; noms d'entrée ≤ 87 octets |
+| Default catalog (178 models, with OBJ + MTL + textures closure; whole folder for the 84 multi-part ones) | 178 | median 0.06 MB, p90 2.4 MB, **max 5.6 MB** | **max 7** | 1500×620 (0.93 Mpx); side ≤ 1024 for models | 295 images, 8 MB; max deflate ratio 9.0 per file |
+| freeModels.jsp zips | 1,304 | median 0.12 MB, p99 4.1 MB, **max 8.9 MB** | median 3, p99 8, **max 16** | 1024×1024 (1.05 Mpx); side p99 912, max 1414 | 952 images; max ratio per entry 12.4; no folder entries |
+| Gallery homes | 11 homes, 2,258 contents | median 0.03 MB, p99 3.5 MB, **max 48.8 MB** | **max 18** | **10177×4951 (50.4 Mpx)**, then 3508×4961 (17.4 Mpx); 4 images > 2²² px | homes of 19.6 to **183 MB** uncompressed, **≤ 358 contents**, ratio 2.2 to 3.4, `Home.xml` ≤ 0.74 MB; entry names ≤ 87 bytes |
 
-Contenus de la galerie au-delà de 8 Mio : 4 ; au-delà de 16 Mio : 1, l'OBJ de 48,6 Mo du contenu 333 de `Georgia`, un import Collada réécrit en OBJ.
+Gallery contents beyond 8 MiB: 4; beyond 16 MiB: 1, the 48.6 MB OBJ of content 333 of `Georgia`, a Collada import rewritten as OBJ.
 
-Toutes ces maisons embarquent aussi les contenus du catalogue (`INCLUDE_ALL_CONTENT`, `sh3d-contents.md` point 6). Ceux-là ne sont pas transférés en session (`catalogId` + digest). Les chiffres « par maison » majorent donc ce qu'une arrivée transfère réellement.
+All these homes also embed the catalog contents (`INCLUDE_ALL_CONTENT`, `sh3d-contents.md` point 6). Those are not transferred in session (`catalogId` + digest). The "per home" figures are therefore upper bounds of what an arrival actually transfers.
 
-## 4. Bornes retenues
+## 4. Chosen bounds
 
-### 4.1 Valeurs
+### 4.1 Values
 
-| Borne | Valeur | Max légitime mesuré | Ce qu'elle protège |
+| Bound | Value | Measured legitimate max | What it protects |
 |---|---|---|---|
-| Octets par contenu (somme des entrées, comptés à la réception) | **64 Mio** | 48,8 Mo (galerie) ; 8,9 Mo (site) ; 5,6 Mo (catalogue) | disque, réseau, ordre de grandeur du tas des chargeurs |
-| Entrées par contenu (hors entrées de dossier) | **256** | 18 | coût fixe par entrée (zip, digest, contrôles) ; une entrée vide ne coûte rien en octets |
-| Longueur d'un nom d'entrée | **1 024 octets UTF-8** | 87 | taille de l'annonce |
-| Pixels par image (`largeur × hauteur` en `long`, lus dans l'en-tête) | **2²⁶ = 67 108 864** (8192²) | 50,4 Mpx (galerie) ; 1,05 Mpx (site) | tas du décodage et de Java 3D (§2.1) |
-| Octets reçus par session (contenus distincts, par digest) | **1 Gio** | maison la plus lourde : 183 Mo, tout compris | disque temporaire, durée de l'arrivée |
-| Contenus reçus par session | **4 096** | 358 par maison | fichiers temporaires, instances |
-| Temps de chargement | aucune borne propre | — | (§4.4) |
+| Bytes per content (sum of entries, counted at reception) | **64 MiB** | 48.8 MB (gallery); 8.9 MB (site); 5.6 MB (catalog) | disk, network, order of magnitude of the loaders' heap |
+| Entries per content (excluding folder entries) | **256** | 18 | fixed cost per entry (zip, digest, checks); an empty entry costs nothing in bytes |
+| Length of an entry name | **1,024 UTF-8 bytes** | 87 | size of the announcement |
+| Pixels per image (`width × height` as `long`, read from the header) | **2²⁶ = 67,108,864** (8192²) | 50.4 Mpx (gallery); 1.05 Mpx (site) | heap of decoding and of Java 3D (§2.1) |
+| Bytes received per session (distinct contents, by digest) | **1 GiB** | heaviest home: 183 MB, all included | temporary disk, arrival duration |
+| Contents received per session | **4,096** | 358 per home | temporary files, instances |
+| Loading time | no bound of its own | — | (§4.4) |
 
-Choix :
-- **Fixes, pas relatives au tas du récepteur.** Le même contenu reçoit la même réponse partout. L'émetteur peut donc appliquer la même fonction avant l'envoi et prévenir l'utilisateur (ticket 13). Une règle en octets relative au tas ne tient pas de toute façon : le rapport mesuré va de 4 à 22 (§2.2). Avec un diviseur prudent, elle refuserait l'OBJ réel de 48,6 Mo sur un tas de 640 Mio, alors qu'il s'y charge en moins de 192 Mio.
-- **Calées sur les contenus réels.** Marge de 1,3 environ sur la galerie pour les octets et les pixels, et de 14 sur les entrées. La règle des pixels tient avec 1 Gio. Sous 2²⁶ px, la surface arrondie en puissances de 2 ne dépasse pas 2²⁶ (calcul sur `getClosestPowerOf2`). Or 10000², qui fait 100 Mpx décodés arrondis à 8192², donc plus lourd que tout cas admis, passe avec 1 Gio (mesuré).
-- **Pas de borne de taux de compression** : on compte les octets décompressés, donc un taux élevé ne coûte que ce que coûte la borne (§2.4).
-- **Session** : un compteur par connexion, côté récepteur. Chez l'hôte, un par invité. Chez l'invité, un seul, qui couvre l'arrivée et la session, puisque l'hôte relaie tout. Un contenu déjà reçu (même digest) ne compte pas deux fois. Un contenu de catalogue reconnu localement ne compte pas.
-- Un dépassement **refuse le contenu** (sort d'un asset refusé : ticket 13) ; il ne coupe pas la connexion. Seule exception : un pair qui envoie plus d'octets qu'il n'en a annoncé. C'est une violation du protocole, pas un gros contenu.
+Choices:
+- **Fixed, not relative to the receiver's heap.** The same content gets the same answer everywhere. The sender can therefore apply the same function before sending and warn the user (ticket 13). A byte rule relative to the heap does not hold anyway: the measured ratio ranges from 4 to 22 (§2.2). With a cautious divisor, it would reject the real 48.6 MB OBJ on a 640 MiB heap, whereas it loads there in under 192 MiB.
+- **Calibrated on real contents.** Margin of about 1.3 over the gallery for bytes and pixels, and of 14 for entries. The pixel rule holds with 1 GiB. Below 2²⁶ px, the area rounded to powers of 2 does not exceed 2²⁶ (computation on `getClosestPowerOf2`). And 10000², which is 100 Mpx decoded rounded to 8192², hence heavier than any admitted case, passes with 1 GiB (measured).
+- **No compression ratio bound**: uncompressed bytes are counted, so a high ratio only costs what the bound costs (§2.4).
+- **Session**: one counter per connection, on the receiver side. On the host, one per guest. On the guest, a single one, which covers the arrival and the session, since the host relays everything. A content already received (same digest) does not count twice. A catalog content recognized locally does not count.
+- Exceeding a bound **refuses the content** (fate of a refused asset: ticket 13); it does not cut the connection. Only exception: a peer that sends more bytes than it announced. That is a protocol violation, not a large content.
 
-### 4.2 Où vérifier, sans décoder
+### 4.2 Where to check, without decoding
 
-1. **À l'annonce**, avant le premier octet : l'émetteur annonce, pour chaque entrée, son nom et sa taille. Le récepteur vérifie ensuite :
-   - la somme ≤ 64 Mio, le nombre d'entrées ≤ 256 et chaque nom ≤ 1 024 octets ;
-   - que le budget de session reste suffisant (octets et nombre). On le **réserve** à ce moment-là, pour que des annonces simultanées ne dépassent pas le total.
+1. **At the announcement**, before the first byte: the sender announces, for each entry, its name and size. The receiver then checks:
+   - the sum ≤ 64 MiB, the number of entries ≤ 256 and each name ≤ 1,024 bytes;
+   - that the session budget is still sufficient (bytes and count). It is **reserved** at that moment, so that simultaneous announcements do not exceed the total.
 
-   Refus = rien n'est transféré.
-2. **À la réception**, en flux : chaque morceau est écrit directement dans le `ZipOutputStream` du zip neuf (ticket 12), jamais dans un `byte[]` de la taille du contenu (`sh3d-contents.md` §9). Un compteur par entrée compare les octets reçus à la taille annoncée. Au premier octet de trop, on abandonne le contenu et on coupe le pair (inféré : rien de légitime ne produit ce cas).
-3. **Passe par entrée sur le zip écrit, avant `new TemporaryURLContent(…)`** : la même passe que la barrière DOCTYPE (ticket 11) et le contrôle des références (ticket 12). Pour **chaque** entrée, quel que soit son nom ou son rôle, on lit l'en-tête comme ci-dessous et on refuse au-delà de 2²⁶ px. Toutes les entrées sont concernées : un chargeur décode comme texture n'importe quelle entrée désignée par `map_Kd`, `init_from` ou `MATERIAL_MAPNAME`, et une texture, une icône ou une image de fond reçue seule est aussi un contenu à une entrée.
+   Refusal = nothing is transferred.
+2. **At reception**, as a stream: each chunk is written directly into the `ZipOutputStream` of the new zip (ticket 12), never into a `byte[]` the size of the content (`sh3d-contents.md` §9). A per-entry counter compares the bytes received with the announced size. At the first extra byte, the content is abandoned and the peer is cut off (inferred: nothing legitimate produces this case).
+3. **Per-entry pass on the written zip, before `new TemporaryURLContent(…)`**: the same pass as the DOCTYPE barrier (ticket 11) and the reference check (ticket 12). For **each** entry, whatever its name or role, the header is read as below and anything beyond 2²⁶ px is refused. All entries are concerned: a loader decodes as a texture any entry designated by `map_Kd`, `init_from` or `MATERIAL_MAPNAME`, and a texture, an icon or a background image received alone is also a single-entry content.
 
 ```java
 static final long MAX_IMAGE_PIXELS = 1L << 26;
@@ -207,67 +207,67 @@ static boolean isOversizedImage(InputStream in) throws IOException {
 }
 ```
 
-   Un en-tête illisible fait refuser l'entrée : on refuse ce qu'on ne sait pas mesurer. SH3D n'afficherait de toute façon pas l'image (inféré : `ImageIO.read` passe par le même lecteur et lit d'abord le même en-tête).
-4. **Si un zip venant d'un pair est un jour décompressé** (arrivée par `.sh3d`, ticket 09) : appliquer les points 2 et 3 à chaque unité `N/…` pendant la reconstruction, en comptant les octets **décompressés**, jamais ceux des en-têtes zip (§1.4). Ne jamais remettre ce zip tel quel à SH3D (tickets 11, 12).
-5. **Côté émetteur** : la même fonction, avant l'annonce, permet de prévenir l'utilisateur. Les bornes étant fixes, le résultat est celui des récepteurs.
+   An unreadable header gets the entry refused: what cannot be measured is refused. SH3D would not display the image anyway (inferred: `ImageIO.read` goes through the same reader and reads the same header first).
+4. **If a zip coming from a peer is ever decompressed** (arrival through `.sh3d`, ticket 09): apply points 2 and 3 to each `N/…` unit during the rebuild, counting **uncompressed** bytes, never those of the zip headers (§1.4). Never hand this zip to SH3D as is (tickets 11, 12).
+5. **On the sender side**: the same function, before the announcement, lets the user be warned. Since the bounds are fixed, the result is the receivers' result.
 
-Ces contrôles tournent hors de l'EDT. Le point 3 ne tourne pas non plus dans le fil de lecture réseau, pour ne pas retarder les opérations (ticket 03).
+These checks run off the EDT. Point 3 does not run in the network reading thread either, so as not to delay operations (ticket 03).
 
-### 4.3 Ce que les bornes couvrent, cas par cas
+### 4.3 What the bounds cover, case by case
 
-| Cas du ticket | Arrêté par | Reste possible |
+| Ticket case | Stopped by | Still possible |
 |---|---|---|
-| Zip à fort taux | comptage des octets décompressés, 64 Mio | rien (130 ms au pire) |
-| Très grand nombre d'entrées | 256 par contenu, 4 096 contenus par session | — |
-| Image aux dimensions énormes | en-tête ≤ 2²⁶ px, avant tout décodage | OOM transitoire pour une image de 40 à 67 Mpx sur un tas ≤ 640 Mio, ou pour plusieurs grosses images décodées en parallèle (pool de N fils) |
-| OBJ de centaines de Mo | 64 Mio | OOM transitoire pour un OBJ très dense de 40 à 64 Mio sur un tas ≤ 1 Gio |
-| Maison entière à l'arrivée | 1 Gio, 4 096 contenus, plus les bornes par contenu | une maison légitime plus lourde que 1 Gio est refusée en partie (aucune dans la galerie) |
+| High-ratio zip | counting uncompressed bytes, 64 MiB | nothing (130 ms at worst) |
+| Very large number of entries | 256 per content, 4,096 contents per session | — |
+| Image with huge dimensions | header ≤ 2²⁶ px, before any decoding | transient OOM for a 40 to 67 Mpx image on a heap ≤ 640 MiB, or for several large images decoded in parallel (pool of N threads) |
+| OBJ of hundreds of MB | 64 MiB | transient OOM for a very dense 40 to 64 MiB OBJ on a heap ≤ 1 GiB |
+| Whole home at arrival | 1 GiB, 4,096 contents, plus the per-content bounds | a legitimate home heavier than 1 GiB is partly refused (none in the gallery) |
 
-### 4.4 Temps
+### 4.4 Time
 
-- **Les chargements de SH3D ne peuvent pas être bornés en temps** (§1.3). Ils tournent hors de l'EDT, dans les pools de `ModelManager` et `TextureManager`. Leur durée découle des tailles : 35 à 160 ms/Mo mesurés pour les modèles, soit quelques secondes à 64 Mio sur cette machine, et environ 0,5 s pour une texture 4096².
-- **Nos contrôles sont linéaires** (mesuré) :
-  - reconstruction du zip : 111 Mo (tout le catalogue) en 330 ms. Pour les 1 304 zips (449 Mo), décompression, reconstruction et en-têtes d'images ensemble prennent 3,5 s ;
-  - en-tête d'image : 0,3 ms ;
-  - scan des références (ticket 12) : environ 300 Mo/s ;
-  - analyse complète de la plus grosse maison de la galerie (183 Mo, décompression et en-têtes) : 0,8 s.
+- **SH3D's loads cannot be bounded in time** (§1.3). They run off the EDT, in the `ModelManager` and `TextureManager` pools. Their duration follows from the sizes: 35 to 160 ms/MB measured for models, i.e. a few seconds at 64 MiB on this machine, and about 0.5 s for a 4096² texture.
+- **Our checks are linear** (measured):
+  - zip rebuild: 111 MB (the whole catalog) in 330 ms. For the 1,304 zips (449 MB), decompression, rebuild and image headers together take 3.5 s;
+  - image header: 0.3 ms;
+  - reference scan (ticket 12): about 300 MB/s;
+  - full analysis of the largest gallery home (183 MB, decompression and headers): 0.8 s.
 
-## 5. Options écartées ou reportées
+## 5. Options rejected or postponed
 
-### 5.1 Écartées
+### 5.1 Rejected
 
-| Option | Pourquoi non |
+| Option | Why not |
 |---|---|
-| Faire confiance à la taille déclarée (annonce ou en-tête zip) | `ZipInputStream` ne la vérifie qu'en fin d'entrée (§1.4). Seul un compteur sur les octets réels borne. |
-| Borne de taux de compression | Redondante avec le comptage des octets décompressés. Rejetterait des fichiers très compressibles légitimes (OBJ à 12,4). |
-| Borne par côté d'image (par exemple 8192) | Refuserait la texture 10177×4951 de la galerie, que Java 3D ramène à 8192×4096. C'est le nombre de pixels qui coûte. |
-| Bornes relatives au tas du récepteur (octets × k ≤ tas) | k varie de 4 à 22 selon la géométrie (§2.2). Non déterministe d'un participant à l'autre : l'émetteur ne peut pas prévoir. |
-| Délai sur le chargement | Impossible sans interrompre les fils de SH3D (§1.3). |
-| Décoder à l'essai dans le plugin, puis rendre à SH3D | Double le coût, et c'est précisément le décodage qui épuise la mémoire. |
+| Trusting the declared size (announcement or zip header) | `ZipInputStream` only checks it at the end of the entry (§1.4). Only a counter on the real bytes bounds. |
+| Compression ratio bound | Redundant with counting uncompressed bytes. Would reject legitimate highly compressible files (OBJ at 12.4). |
+| Bound per image side (for example 8192) | Would reject the gallery's 10177×4951 texture, which Java 3D brings down to 8192×4096. It is the number of pixels that costs. |
+| Bounds relative to the receiver's heap (bytes × k ≤ heap) | k varies from 4 to 22 depending on the geometry (§2.2). Not deterministic from one participant to another: the sender cannot predict. |
+| Timeout on loading | Impossible without interrupting SH3D's threads (§1.3). |
+| Trial decoding in the plugin, then handing it to SH3D | Doubles the cost, and decoding is precisely what exhausts memory. |
 
-### 5.2 Reportée : garde de géométrie
+### 5.2 Postponed: geometry guard
 
-Pour empêcher l'OOM d'un OBJ dense sur un petit tas, il faudrait estimer la géométrie : nombre de `v` et de sommets de `f` dans l'OBJ, attributs `count` des `float_array` et des `p` dans le Collada, blocs de sommets et de faces du 3DS. On comparerait ensuite cette estimation au tas du récepteur. Le scan des références du ticket 12 lit déjà chaque octet de l'OBJ, donc compter les lignes `v`/`f` y coûte peu. Mais la relation entre faces et tas n'a pas été mesurée, et le Collada et le 3DS demandent chacun leur analyse. À ouvrir seulement si les participants à 640 Mio de tas comptent (Windows 32 bits).
+To prevent the OOM of a dense OBJ on a small heap, the geometry would have to be estimated: number of `v` and of `f` vertices in the OBJ, `count` attributes of `float_array` and `p` in Collada, vertex and face chunks in 3DS. This estimate would then be compared with the receiver's heap. The reference scan of ticket 12 already reads every byte of the OBJ, so counting `v`/`f` lines there costs little. But the relation between faces and heap was not measured, and Collada and 3DS each need their own analysis. To open only if participants with a 640 MiB heap matter (32-bit Windows).
 
-## 6. Coût
+## 6. Cost
 
-- **Code** (inféré) : environ 50 lignes.
-  - 6 constantes ;
-  - les contrôles de l'annonce et la réservation du budget de session ;
-  - le compteur par entrée dans la boucle de réception, déjà écrite pour le zip neuf ;
-  - `isOversizedImage` dans la passe par entrée des tickets 11 et 12 ;
-  - une table de tests : les cas du §2.1 (PNG 16384² de 819 Ko, JPEG à `SOF0` réécrit), un zip annoncé de 64 Mio + 1 octet, un pair qui envoie plus qu'annoncé, 257 entrées, un échantillon du catalogue et la texture 10177×4951. Les fichiers de test se génèrent en flux, comme au §2.1, sans les versionner.
-- **Par contenu reçu** (mesuré) : 0,3 ms par entrée image, plus le comptage, négligeable dans une écriture déjà faite. Soit environ 0,2 s pour un contenu de 64 Mio, et 0,8 s pour la plus grosse maison de la galerie à l'arrivée.
-- **Fonctionnel** : aucun contenu du catalogue, du site ou de la galerie n'est refusé.
+- **Code** (inferred): about 50 lines.
+  - 6 constants;
+  - the announcement checks and the session budget reservation;
+  - the per-entry counter in the reception loop, already written for the new zip;
+  - `isOversizedImage` in the per-entry pass of tickets 11 and 12;
+  - a test table: the cases of §2.1 (819 KB 16384² PNG, JPEG with rewritten `SOF0`), a zip announced at 64 MiB + 1 byte, a peer that sends more than announced, 257 entries, a catalog sample and the 10177×4951 texture. The test files are generated as streams, as in §2.1, without versioning them.
+- **Per received content** (measured): 0.3 ms per image entry, plus the counting, negligible in a write already being done. That is about 0.2 s for a 64 MiB content, and 0.8 s for the largest gallery home at arrival.
+- **Functional**: no content from the catalog, the site or the gallery is refused.
 
-## 7. Risques résiduels et questions ouvertes
+## 7. Residual risks and open questions
 
-- **OOM transitoire sur petit tas** (§4.3). Les bornes arrêtent les ordres de grandeur absurdes, pas l'OOM d'un contenu extrême sur un tas de 640 Mio ou 1 Gio. Effet mesuré en isolement : le meuble ou la texture reste en chargement jusqu'au redémarrage, sans arrêter SH3D. Dans une vraie session, une allocation d'un autre fil (EDT, réseau) peut échouer pendant le pic. Le risque de perte de travail chez l'hôte est atténué par l'enregistrement automatique (`io/AutoRecoveryManager`, inféré). Piste reportée : §5.2.
-- **Accumulation dans la session** : 1 Gio de modèles distincts, ajoutés un à un par un participant, retiennent environ 1,2 à 2,7 fois leur taille en tas tant qu'ils sont dans la maison (« retained » mesuré : 60 Mo pour l'OBJ de 48,6 Mo, 24 Mo pour l'arbre de 8,8 Mo). C'est le même coût que d'ouvrir cette maison dans SH3D, et cela relève du vandalisme, hors du modèle de menace du ticket 03. **Question pour le ticket 13 ou un nouveau ticket** : l'hôte peut-il exclure un participant ?
-- **Parallélisme** : SH3D charge jusqu'à N modèles et N textures en même temps (N = nombre de processeurs). À l'arrivée, plusieurs gros contenus peuvent se décoder ensemble et additionner leurs pics. C'est aussi le cas quand SH3D ouvre la même maison (inféré). Étaler l'application des contenus reçus n'a pas été étudié.
-- **Java 8 non exécuté**, ni sous Windows 32 bits. Les seuils de tas du §2 viennent d'une JVM 64 bits (Corretto 17, références compressées). Sous Java 8 32 bits, les objets sont plus petits mais le tas vaut 640 Mio (inféré : ordre de grandeur comparable). Le format des images du JDK 8 n'a pas été comparé.
-- **3DS non mesuré** : aucun 3DS dans les corpus. Format binaire, donc probablement plus de faces par octet que l'OBJ (inféré).
-- **Métadonnées d'image** : `ImageIO.read` passe `ignoreMetadata = true` (lu, `ImageIO.java:1463` en 21). Les blocs PNG compressés (`zTXt`, `iCCP`) n'ont pas été examinés ; ils restent bornés par les 64 Mio.
-- **Lecteurs `ImageIO` ajoutés** par un autre plugin (`IIORegistry`) : l'oracle les voit puisqu'il interroge la même JVM, à condition qu'ils soient enregistrés avant le contrôle (inféré, comme au ticket 12).
-- **Chiffres des corpus** : le site sert les 26 zips `reallusion/` tronqués (256 Kio exactement, sans répertoire central). Ils sont absents des mesures. Les imports d'utilisateurs hors galerie (Sketchfab, 3D Warehouse) n'ont pas été relevés. La valeur de 64 Mio repose sur un seul contenu réel au-delà de 16 Mio.
-- **Évolution de SH3D** : relire à chaque version les sites du §1.1, les réglages de tas du §1.5 et l'usage de `TextureLoader` (drapeaux, puissance de 2).
+- **Transient OOM on a small heap** (§4.3). The bounds stop absurd orders of magnitude, not the OOM of an extreme content on a 640 MiB or 1 GiB heap. Effect measured in isolation: the piece of furniture or the texture stays loading until restart, without stopping SH3D. In a real session, an allocation by another thread (EDT, network) can fail during the peak. The risk of losing work on the host is mitigated by automatic saving (`io/AutoRecoveryManager`, inferred). Postponed lead: §5.2.
+- **Accumulation in the session**: 1 GiB of distinct models, added one by one by a participant, retain about 1.2 to 2.7 times their size in heap as long as they are in the home ("retained" measured: 60 MB for the 48.6 MB OBJ, 24 MB for the 8.8 MB tree). It is the same cost as opening this home in SH3D, and it amounts to vandalism, outside the threat model of ticket 03. **Question for ticket 13 or a new ticket**: can the host exclude a participant?
+- **Parallelism**: SH3D loads up to N models and N textures at the same time (N = number of processors). At arrival, several large contents can decode together and add up their peaks. This is also the case when SH3D opens the same home (inferred). Spreading out the application of received contents was not studied.
+- **Java 8 not executed**, nor on 32-bit Windows. The heap thresholds of §2 come from a 64-bit JVM (Corretto 17, compressed references). On 32-bit Java 8, objects are smaller but the heap is 640 MiB (inferred: comparable order of magnitude). JDK 8's image formats were not compared.
+- **3DS not measured**: no 3DS in the corpora. Binary format, so probably more faces per byte than OBJ (inferred).
+- **Image metadata**: `ImageIO.read` passes `ignoreMetadata = true` (read, `ImageIO.java:1463` in 21). Compressed PNG chunks (`zTXt`, `iCCP`) were not examined; they remain bounded by the 64 MiB.
+- **`ImageIO` readers added** by another plugin (`IIORegistry`): the oracle sees them since it queries the same JVM, provided they are registered before the check (inferred, as in ticket 12).
+- **Corpus figures**: the site serves the 26 `reallusion/` zips truncated (exactly 256 KiB, without a central directory). They are absent from the measurements. User imports outside the gallery (Sketchfab, 3D Warehouse) were not surveyed. The 64 MiB value rests on a single real content beyond 16 MiB.
+- **SH3D evolution**: re-read at each version the sites of §1.1, the heap settings of §1.5 and the use of `TextureLoader` (flags, power of 2).

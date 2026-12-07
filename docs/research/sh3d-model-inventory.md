@@ -1,209 +1,209 @@
-# Sweet Home 3D 7.6.1 : inventaire du modèle à synchroniser
+# Sweet Home 3D 7.6.1: inventory of the model to synchronise
 
-Recherche du 2026-12-05 (ticket `04-inventaire-modele`). Complète `sh3d-plugin-api.md`, sans en répéter les faits. Sources : archive officielle `SweetHome3D-7.6.1-src`. Les chemins sont relatifs à `src/com/eteks/sweethome3d/` (par exemple `model/Wall.java`). « déduit » = conclusion tirée de la lecture, pas écrite telle quelle dans le code.
+Research of 2026-12-05 (ticket `04-model-inventory`). Complements `sh3d-plugin-api.md` without repeating its facts. Sources: official archive `SweetHome3D-7.6.1-src`. Paths are relative to `src/com/eteks/sweethome3d/` (for example `model/Wall.java`). "deduced" = conclusion drawn from reading, not written as such in the code.
 
-Conventions des tableaux :
-- **Évt** : nom de la constante `*.Property` émise par le setter (« — » = aucun événement).
-- **Nature** : **doc** = donnée du document à synchroniser ; **vue** = état de vue propre à chaque participant ; **local** = propre à la fenêtre ou au fichier ; **dérivé** = recalculé, ne pas synchroniser comme source de vérité.
-- Un setter qui compare avant d'affecter n'émet rien si la valeur ne change pas. De plus, `java.beans.PropertyChangeSupport` n'émet rien si l'ancienne et la nouvelle valeur sont `equals` et non nulles.
+Table conventions:
+- **Evt**: name of the `*.Property` constant fired by the setter ("—" = no event).
+- **Nature**: **doc** = document data to synchronise; **view** = view state specific to each participant; **local** = specific to the window or the file; **derived** = recomputed, do not synchronise as a source of truth.
+- A setter that compares before assigning fires nothing if the value does not change. In addition, `java.beans.PropertyChangeSupport` fires nothing if the old and new values are `equals` and non-null.
 
-## Résumé
+## Summary
 
-1. **Classes persistées** :
-   - 15 classes `HomeObject` : `Level`, `Wall`, `Room`, `Polyline`, `DimensionLine`, `Label`, `HomePieceOfFurniture` et ses sous-classes `HomeDoorOrWindow`, `HomeLight`, `HomeShelfUnit`, `HomeFurnitureGroup`, puis `Compass`, `Camera`, `ObserverCamera`, `HomeEnvironment`.
-   - `Home`, qui n'est pas un `HomeObject`.
-   - 11 types valeur : `HomeTexture`, `HomeMaterial`, `TextStyle`, `Baseboard`, `BackgroundImage`, `HomePrint`, `Sash`, `LightSource`, `Transformation`, `BoxBounds` et `Content`.
-   - Le motif d'un mur (`TextureImage`) n'est persisté que par son **nom**, résolu au chargement dans le `PatternsCatalog` des préférences locales (`io/HomeXMLHandler.java`, `wall.setPattern(preferences.getPatternsCatalog().getPattern(name))`).
-2. **Bug d'événement** : `HomePieceOfFurniture.setModelTransformations` émet `MODEL_MATERIALS`, pas `MODEL_TRANSFORMATIONS`. Aucune ligne du code n'émet `MODEL_TRANSFORMATIONS`. Il faut donc relire `getModelTransformations()` à chaque événement `MODEL_MATERIALS`.
-3. **Mutations silencieuses** (setter qui modifie un état sans émettre d'événement) :
-   - `HomeDoorOrWindow.setX/setY/setAngle/setDepth` remettent `boundToWall` à `false` sans émettre `BOUND_TO_WALL`.
-   - `Polyline.setVisibleIn3D(false)` remet l'élévation à `null` (lue comme 0) sans émettre `ELEVATION`. `Polyline.setElevation` est ignoré si la polyligne n'est pas visible en 3D.
-   - `Home.deleteLevel` réécrit `print` (niveaux imprimés) sans émettre `PRINT`.
-   - Setters qui n'émettent jamais rien : `setModelSize`, `setModelCenteredAtOrigin`, `HomeTexture.setFittingArea`, `Home.setVersion`, `Home.setVisualProperty`.
-   - `ObserverCamera.setFixedSize` n'émet que `WIDTH/DEPTH/HEIGHT`, et seulement si ces dimensions changent.
-4. **`Home` n'a pas d'écouteur global** : seulement `addPropertyChangeListener(Home.Property, …)` et `addPropertyChangeListener(String name, …)`. Une propriété personnalisée du home dont on ne connaît pas le nom est donc **inobservable** autrement qu'en comparant `getPropertyNames()` / `getProperty()`. Les `HomeObject`, eux, ont un écouteur global (`HomeObject.addPropertyChangeListener(PropertyChangeListener)`) qui voit aussi leurs propriétés personnalisées.
-5. **Les propriétés personnalisées du home mélangent document et vue**. SH3D y range l'état de ses fenêtres :
-   - `com.eteks.sweethome3d.SweetHome3D.PlanScale` (réécrit à chaque zoom, `PlanController.setScale`) ;
-   - `PlanViewportX/Y`, `FrameX/Y/Width/Height/Maximized`, `ScreenWidth/Height`, `*DividerLocation`, `ExpandedGroups`, `ColumnWidths`, `FurnitureViewportY` ;
-   - les clés `*.detachedView*` et la position des dialogues photo/vidéo.
+1. **Persisted classes**:
+   - 15 `HomeObject` classes: `Level`, `Wall`, `Room`, `Polyline`, `DimensionLine`, `Label`, `HomePieceOfFurniture` and its subclasses `HomeDoorOrWindow`, `HomeLight`, `HomeShelfUnit`, `HomeFurnitureGroup`, then `Compass`, `Camera`, `ObserverCamera`, `HomeEnvironment`.
+   - `Home`, which is not a `HomeObject`.
+   - 11 value types: `HomeTexture`, `HomeMaterial`, `TextStyle`, `Baseboard`, `BackgroundImage`, `HomePrint`, `Sash`, `LightSource`, `Transformation`, `BoxBounds` and `Content`.
+   - A wall's pattern (`TextureImage`) is persisted only by its **name**, resolved on load in the `PatternsCatalog` of the local preferences (`io/HomeXMLHandler.java`, `wall.setPattern(preferences.getPatternsCatalog().getPattern(name))`).
+2. **Event bug**: `HomePieceOfFurniture.setModelTransformations` fires `MODEL_MATERIALS`, not `MODEL_TRANSFORMATIONS`. No line of the code fires `MODEL_TRANSFORMATIONS`. `getModelTransformations()` must therefore be reread on every `MODEL_MATERIALS` event.
+3. **Silent mutations** (setter that changes state without firing an event):
+   - `HomeDoorOrWindow.setX/setY/setAngle/setDepth` reset `boundToWall` to `false` without firing `BOUND_TO_WALL`.
+   - `Polyline.setVisibleIn3D(false)` resets the elevation to `null` (read as 0) without firing `ELEVATION`. `Polyline.setElevation` is ignored if the polyline is not visible in 3D.
+   - `Home.deleteLevel` rewrites `print` (printed levels) without firing `PRINT`.
+   - Setters that never fire anything: `setModelSize`, `setModelCenteredAtOrigin`, `HomeTexture.setFittingArea`, `Home.setVersion`, `Home.setVisualProperty`.
+   - `ObserverCamera.setFixedSize` fires only `WIDTH/DEPTH/HEIGHT`, and only if those dimensions change.
+4. **`Home` has no global listener**: only `addPropertyChangeListener(Home.Property, …)` and `addPropertyChangeListener(String name, …)`. A custom home property whose name is unknown is therefore **unobservable** other than by comparing `getPropertyNames()` / `getProperty()`. `HomeObject`s, on the other hand, have a global listener (`HomeObject.addPropertyChangeListener(PropertyChangeListener)`) that also sees their custom properties.
+5. **The home's custom properties mix document and view**. SH3D stores its window state there:
+   - `com.eteks.sweethome3d.SweetHome3D.PlanScale` (rewritten on every zoom, `PlanController.setScale`);
+   - `PlanViewportX/Y`, `FrameX/Y/Width/Height/Maximized`, `ScreenWidth/Height`, `*DividerLocation`, `ExpandedGroups`, `ColumnWidths`, `FurnitureViewportY`;
+   - the `*.detachedView*` keys and the position of the photo/video dialogs.
 
-   Il faut filtrer ces clés (liste au §16).
-6. **État de vue persisté dans le `.sh3d`** (déduit : à ne pas synchroniser) :
-   - `Home.selectedLevel` (attribut XML `selectedLevel`) ;
-   - `Home.camera`, qui désigne la vue « top » ou « observer » ;
-   - la position de `topCamera` et `observerCamera` ;
-   - le tri et les colonnes du tableau de meubles ;
-   - `HomeEnvironment.allLevelsVisible` ;
-   - `Level.visible`, recalculé localement par `HomeController3D` à partir de `selectedLevel` et `allLevelsVisible`.
-7. **Cascades locales** : des écouteurs installés par les contrôleurs **modifient le modèle** en réaction à un événement. Appliquer une opération distante déclenche donc d'autres mutations locales, qui ne doivent pas repartir sur le réseau.
-   - `PlanController.furnitureSizeChangeListener` recalcule `widthInPlan/depthInPlan/heightInPlan` sur WIDTH/DEPTH/HEIGHT/PITCH/ROLL/MODEL/MODEL_MIRRORED/MODEL_ROTATION.
-   - `HomeController` sélectionne automatiquement tout niveau ajouté : `home.setSelectedLevel(ev.getItem())` sur l'`ADD` d'un niveau.
-   - `HomeController3D` ajuste `observerCamera.z` et `Level.visible`.
-   - `PlanController` met à jour `observerCamera.fixedSize` selon le nombre de niveaux.
-   - `HomeFurnitureGroup` recalcule sa position et sa taille quand un enfant bouge.
-8. **Relations** :
-   - Les seules références entre objets sont `level` (tous les `Elevatable`), `Wall.wallAtStart/wallAtEnd`, les enfants d'un `HomeFurnitureGroup`, `HomePrint.printedLevels` et `Home.selectedLevel/camera`.
-   - Une porte ou fenêtre ne référence **aucun** mur. La découpe du mur est **calculée** au rendu (`j3d/Wall3D`), et `boundToWall` n'est qu'un indicateur de magnétisme.
-   - Une pièce (`Room`) ne référence aucun mur : ses points sont copiés au moment de sa création.
-9. **Jonctions de murs** : chaque mur porte son propre pointeur, sans réciprocité garantie par le modèle. `Wall.setWallAtStart(w)` détache l'ancien mur joint (événement sur celui-ci) mais **ne pose pas** le lien retour sur `w`. Les contrôleurs posent les deux côtés explicitement (`PlanController.createWall`). Il faut donc synchroniser les deux pointeurs de chaque côté, comme deux propriétés distinctes.
-10. **Groupes** :
-    - `setX/Y/Angle/Width/Depth/Height/Elevation/ModelMirrored/Visible/Level/Color/Texture/ModelMaterials/Shininess/ModelTransformations` d'un groupe sont **propagés aux enfants**, avec des deltas relatifs.
-    - Les enfants émettent leurs événements d'abord, puis le groupe (sauf pour color, texture, materials, shininess et transformations, que le groupe n'émet pas).
-    - La géométrie du groupe est dérivée de ses enfants. Rejouer à la fois les valeurs des enfants et celles du groupe n'est sûr que si le groupe est rejoué **après** ses enfants, auquel cas son setter devient un no-op (déduit).
-11. **Copies défensives** :
-    - Les points de `Room`/`Polyline`, `modelRotation`, `modelMaterials`, `modelTransformations`, `sashes`, `lightSources`, `shelfElevations`/`shelfBoxes` et `dashPattern` sont copiés à l'entrée **et** à la sortie.
-    - Mais la *nouvelle valeur* portée par l'événement est souvent le **tableau de l'appelant**, et l'*ancienne valeur* peut partager des lignes avec l'état interne (`Room.addPoint/removePoint`). Il ne faut jamais modifier les valeurs reçues dans un événement.
-    - Trois exceptions sans copie défensive : `Transformation` garde la matrice passée au constructeur, `HomePrint` enveloppe la liste de niveaux sans la copier, et `getPropertyNames()` renvoie le `keySet` vivant.
-12. **Normalisation dans les setters** :
-    - Les angles de meuble (`angle`, `pitch`, `roll`, `nameAngle`), de `Room` (`nameAngle`, `areaAngle`) et de `Label` (`angle`, `pitch`) sont ramenés dans [0, 2π).
-    - `Polyline.setDashPattern` peut se transformer en `setDashStyle`.
+   These keys must be filtered (list in §16).
+6. **View state persisted in the `.sh3d`** (deduced: not to be synchronised):
+   - `Home.selectedLevel` (XML attribute `selectedLevel`);
+   - `Home.camera`, which designates the "top" or "observer" view;
+   - the position of `topCamera` and `observerCamera`;
+   - the sorting and columns of the furniture table;
+   - `HomeEnvironment.allLevelsVisible`;
+   - `Level.visible`, recomputed locally by `HomeController3D` from `selectedLevel` and `allLevelsVisible`.
+7. **Local cascades**: listeners installed by the controllers **modify the model** in reaction to an event. Applying a remote operation therefore triggers other local mutations, which must not go back out to the network.
+   - `PlanController.furnitureSizeChangeListener` recomputes `widthInPlan/depthInPlan/heightInPlan` on WIDTH/DEPTH/HEIGHT/PITCH/ROLL/MODEL/MODEL_MIRRORED/MODEL_ROTATION.
+   - `HomeController` automatically selects any added level: `home.setSelectedLevel(ev.getItem())` on a level's `ADD`.
+   - `HomeController3D` adjusts `observerCamera.z` and `Level.visible`.
+   - `PlanController` updates `observerCamera.fixedSize` according to the number of levels.
+   - `HomeFurnitureGroup` recomputes its position and size when a child moves.
+8. **Relations**:
+   - The only references between objects are `level` (all `Elevatable`s), `Wall.wallAtStart/wallAtEnd`, the children of a `HomeFurnitureGroup`, `HomePrint.printedLevels` and `Home.selectedLevel/camera`.
+   - A door or window references **no** wall. The wall cut-out is **computed** at render time (`j3d/Wall3D`), and `boundToWall` is only a magnetism flag.
+   - A room (`Room`) references no wall: its points are copied at creation time.
+9. **Wall joins**: each wall holds its own pointer, with no reciprocity guaranteed by the model. `Wall.setWallAtStart(w)` detaches the previously joined wall (event on that wall) but **does not set** the back link on `w`. The controllers set both sides explicitly (`PlanController.createWall`). Both pointers on each side must therefore be synchronised as two separate properties.
+10. **Groups**:
+    - A group's `setX/Y/Angle/Width/Depth/Height/Elevation/ModelMirrored/Visible/Level/Color/Texture/ModelMaterials/Shininess/ModelTransformations` are **propagated to the children**, with relative deltas.
+    - The children fire their events first, then the group (except for color, texture, materials, shininess and transformations, which the group does not fire).
+    - The group's geometry is derived from its children. Replaying both the children's and the group's values is safe only if the group is replayed **after** its children, in which case its setter becomes a no-op (deduced).
+11. **Defensive copies**:
+    - The points of `Room`/`Polyline`, `modelRotation`, `modelMaterials`, `modelTransformations`, `sashes`, `lightSources`, `shelfElevations`/`shelfBoxes` and `dashPattern` are copied on input **and** on output.
+    - But the *new value* carried by the event is often the **caller's array**, and the *old value* may share rows with the internal state (`Room.addPoint/removePoint`). Values received in an event must never be modified.
+    - Three exceptions without a defensive copy: `Transformation` keeps the matrix passed to the constructor, `HomePrint` wraps the list of levels without copying it, and `getPropertyNames()` returns the live `keySet`.
+12. **Normalisation in setters**:
+    - Furniture angles (`angle`, `pitch`, `roll`, `nameAngle`), `Room` angles (`nameAngle`, `areaAngle`) and `Label` angles (`angle`, `pitch`) are brought back into [0, 2π).
+    - `Polyline.setDashPattern` may turn into `setDashStyle`.
 
-    Une valeur relue peut donc différer de la valeur envoyée : il faut comparer après application.
-13. **Gestes intermédiaires** :
-    - `Wall.move`, `DimensionLine.move` et `Label.move` émettent 2 ou 4 événements successifs, avec des états intermédiaires incohérents (le mur translaté en X seulement).
-    - Le tracé en cours ajoute réellement l'objet au home dès le premier clic, pour les murs mais aussi pour les **pièces, polylignes et cotes**, puis le supprime sur Escape.
-    - Un groupe de propriétés (ADR 0002) doit donc être émis par lot. La coalescence doit au minimum attendre la fin du traitement de l'événement Swing courant, idéalement la fin du geste via `PlanController.MODIFICATION_STATE` (déduit).
-14. **Propriétés fixées à la création** (pas de setter) : `resizable`, `deformable`, `texturable`, `horizontallyRotatable`, `doorOrWindow` et `dropOnTopElevation` des meubles. Si `resizable`, `texturable` ou `horizontallyRotatable` vaut `false`, `setWidth`, `setColor`, `setPitch`, etc. lèvent `IllegalStateException`. Une création distante doit donc transporter ces propriétés dans le snapshot.
-15. **`Home.wallHeight` est `final`** (constructeur uniquement). Il ne peut venir que du snapshot initial.
+    A value read back may therefore differ from the value sent: compare after applying.
+13. **Intermediate gestures**:
+    - `Wall.move`, `DimensionLine.move` and `Label.move` fire 2 or 4 successive events, with inconsistent intermediate states (the wall translated in X only).
+    - The drawing in progress really adds the object to the home from the first click, for walls but also for **rooms, polylines and dimension lines**, then deletes it on Escape.
+    - A property group (ADR 0002) must therefore be sent as a batch. Coalescing must at least wait for the end of processing of the current Swing event, ideally the end of the gesture via `PlanController.MODIFICATION_STATE` (deduced).
+14. **Properties fixed at creation** (no setter): `resizable`, `deformable`, `texturable`, `horizontallyRotatable`, `doorOrWindow` and `dropOnTopElevation` of furniture. If `resizable`, `texturable` or `horizontallyRotatable` is `false`, `setWidth`, `setColor`, `setPitch`, etc. throw `IllegalStateException`. A remote creation must therefore carry these properties in the snapshot.
+15. **`Home.wallHeight` is `final`** (constructor only). It can only come from the initial snapshot.
 
 ---
 
-## 1. Classes persistées
+## 1. Persisted classes
 
-`io/HomeXMLExporter.writeChildren(Home)` écrit, dans l'ordre : propriétés du home, `furnitureVisibleProperty`, `environment`, `backgroundImage`, `print`, `compass`, `observerCamera`, `topCamera`, `storedCamera`*, `level`*, meubles, murs, pièces, polylignes, cotes, textes.
+`io/HomeXMLExporter.writeChildren(Home)` writes, in order: home properties, `furnitureVisibleProperty`, `environment`, `backgroundImage`, `print`, `compass`, `observerCamera`, `topCamera`, `storedCamera`*, `level`*, furniture, walls, rooms, polylines, dimension lines, labels.
 
-| Classe | Rôle | Id | Conteneur | Notifications |
+| Class | Role | Id | Container | Notifications |
 |---|---|---|---|---|
-| `Home` | racine | aucun | — | `Home.Property` + 7 `CollectionListener` + `SelectionListener` |
-| `Level` | niveau | `level-…` | `Home.levels` (trié par élévation, puis `elevationIndex`) | `Level.Property` |
-| `Wall` | mur | `wall-…` | `Home.walls` (sans index) | `Wall.Property` |
-| `Room` | pièce | `room-…` | `Home.rooms` (index significatif : ordre de superposition) | `Room.Property` |
-| `Polyline` | polyligne | `polyline-…` | `Home.polylines` | `Polyline.Property` |
-| `DimensionLine` | cote | `dimensionLine-…` | `Home.dimensionLines` | `DimensionLine.Property` |
-| `Label` | texte | `label-…` | `Home.labels` | `Label.Property` |
-| `HomePieceOfFurniture` | meuble | `pieceOfFurniture-…` | `Home.furniture` (indexé) ou enfants d'un groupe | `HomePieceOfFurniture.Property` |
-| `HomeDoorOrWindow` | porte/fenêtre | `doorOrWindow-…` | idem | + `HomeDoorOrWindow.Property` |
-| `HomeLight` | lumière | `light-…` | idem | + `HomeLight.Property` |
-| `HomeShelfUnit` (7.2) | étagère | `shelfUnit-…` | idem | + `HomeShelfUnit.Property` |
-| `HomeFurnitureGroup` | groupe | `furnitureGroup-…` | idem, récursif | événements de `HomePieceOfFurniture` |
-| `Compass` | boussole | `compass-homeCompass` (fixe) | champ `Home.compass`, sans setter | `Compass.Property` |
-| `Camera` | caméra top, caméras mémorisées, chemin vidéo | `camera-homeTopCamera` (fixe) / `camera-…` | `Home.topCamera`, `Home.storedCameras`, `HomeEnvironment.cameraPath` | `Camera.Property` |
-| `ObserverCamera` | visiteur | `observerCamera-homeObserverCamera` (fixe) | `Home.observerCamera` | + `ObserverCamera.Property` |
-| `HomeEnvironment` | ciel, sol, lumière, réglages photo/vidéo | `environment-homeEnvironment` (fixe) | champ `Home.environment`, sans setter | `HomeEnvironment.Property` |
+| `Home` | root | none | — | `Home.Property` + 7 `CollectionListener` + `SelectionListener` |
+| `Level` | level | `level-…` | `Home.levels` (sorted by elevation, then `elevationIndex`) | `Level.Property` |
+| `Wall` | wall | `wall-…` | `Home.walls` (no index) | `Wall.Property` |
+| `Room` | room | `room-…` | `Home.rooms` (meaningful index: stacking order) | `Room.Property` |
+| `Polyline` | polyline | `polyline-…` | `Home.polylines` | `Polyline.Property` |
+| `DimensionLine` | dimension line | `dimensionLine-…` | `Home.dimensionLines` | `DimensionLine.Property` |
+| `Label` | label | `label-…` | `Home.labels` | `Label.Property` |
+| `HomePieceOfFurniture` | piece of furniture | `pieceOfFurniture-…` | `Home.furniture` (indexed) or children of a group | `HomePieceOfFurniture.Property` |
+| `HomeDoorOrWindow` | door/window | `doorOrWindow-…` | same | + `HomeDoorOrWindow.Property` |
+| `HomeLight` | light | `light-…` | same | + `HomeLight.Property` |
+| `HomeShelfUnit` (7.2) | shelf unit | `shelfUnit-…` | same | + `HomeShelfUnit.Property` |
+| `HomeFurnitureGroup` | group | `furnitureGroup-…` | same, recursive | `HomePieceOfFurniture` events |
+| `Compass` | compass | `compass-homeCompass` (fixed) | field `Home.compass`, no setter | `Compass.Property` |
+| `Camera` | top camera, stored cameras, video path | `camera-homeTopCamera` (fixed) / `camera-…` | `Home.topCamera`, `Home.storedCameras`, `HomeEnvironment.cameraPath` | `Camera.Property` |
+| `ObserverCamera` | visitor | `observerCamera-homeObserverCamera` (fixed) | `Home.observerCamera` | + `ObserverCamera.Property` |
+| `HomeEnvironment` | sky, ground, light, photo/video settings | `environment-homeEnvironment` (fixed) | field `Home.environment`, no setter | `HomeEnvironment.Property` |
 
-Les objets valeur sont listés au §14. `ObjectProperty` (définitions de propriétés de meubles affichables) **n'est pas persisté** : `Home.furnitureAdditionalProperties` est `transient`, et `SweetHome3D.java` le recharge depuis la propriété système `com.eteks.sweethome3d.additionalFurnitureProperties` à chaque ouverture.
+Value objects are listed in §14. `ObjectProperty` (definitions of displayable furniture properties) **is not persisted**: `Home.furnitureAdditionalProperties` is `transient`, and `SweetHome3D.java` reloads it from the system property `com.eteks.sweethome3d.additionalFurnitureProperties` on every open.
 
-## 2. Mécanique commune (`model/HomeObject.java`)
+## 2. Common mechanics (`model/HomeObject.java`)
 
-- `firePropertyChange(name, old, new)` délègue à un `PropertyChangeSupport` créé à la demande. Il n'est pas copié par `clone()` : les écouteurs ne suivent pas les clones.
-- Propriétés personnalisées : `setProperty(String, Object)` accepte une valeur `String` ou `Content` (sinon `IllegalArgumentException`), et `null` supprime la propriété.
-  - L'événement porte le **nom brut** de la propriété, sur le même support que les `Property` de l'objet. Une propriété nommée `X` entre donc en collision avec `Property.X` (d'où la recommandation du javadoc d'éviter les noms en majuscules).
-  - `getPropertyNames()` renvoie le `keySet` de la map interne, sans copie. Retirer une clé par cette vue contourne l'événement.
-  - Les propriétés personnalisées ne sont **pas** annulables : `HomeFurnitureController` les applique par setter direct dans son edit.
-- `equals` n'est pas redéfini : l'identité d'un objet est l'instance, et l'id sert à l'échange.
+- `firePropertyChange(name, old, new)` delegates to a `PropertyChangeSupport` created on demand. It is not copied by `clone()`: listeners do not follow clones.
+- Custom properties: `setProperty(String, Object)` accepts a `String` or `Content` value (otherwise `IllegalArgumentException`), and `null` removes the property.
+  - The event carries the **raw name** of the property, on the same support as the object's `Property` events. A property named `X` therefore collides with `Property.X` (hence the javadoc's recommendation to avoid upper-case names).
+  - `getPropertyNames()` returns the `keySet` of the internal map, without copying. Removing a key through this view bypasses the event.
+  - Custom properties are **not** undoable: `HomeFurnitureController` applies them by direct setter in its edit.
+- `equals` is not overridden: an object's identity is the instance, and the id is used for exchange.
 
 ## 3. `Home` (`model/Home.java`)
 
-| Champ | Setter | Type | Évt | XML | Nature |
+| Field | Setter | Type | Evt | XML | Nature |
 |---|---|---|---|---|---|
-| `name` | `setName` | String | `NAME` | `name` | **local** : chemin du fichier (`HomeController.open` / `updateSavedHome` font `home.setName(homeName)`) |
+| `name` | `setName` | String | `NAME` | `name` | **local**: file path (`HomeController.open` / `updateSavedHome` do `home.setName(homeName)`) |
 | `modified`, `recovered`, `repaired` | `setModified/…` | boolean | `MODIFIED`, `RECOVERED`, `REPAIRED` | transient | local |
-| `version` | `setVersion` | long | **—** | `version` | local ; réécrit à l'enregistrement (`Home.writeObject`, `HomeXMLExporter.writeAttributes`) |
-| `wallHeight` | aucun (`final`) | float | — | `wallHeight` | doc immuable (hauteur par défaut des murs anciens) |
-| `furnitureSortedProperty` / `…Name` | `setFurnitureSortedProperty(SortableProperty)` / `setFurnitureSortedPropertyName(String)` | enum / String | `FURNITURE_SORTED_PROPERTY` ; les valeurs portées sont un **enum ou une String** selon le setter appelé | `furnitureSortedProperty` | vue (déduit : ni edit ni `MODIFIED`, `FurnitureController.toggleFurnitureSort`) |
-| `furnitureDescendingSorted` | `setFurnitureDescendingSorted` | boolean | `FURNITURE_DESCENDING_SORTED` | oui | vue (déduit) |
-| `furnitureVisibleProperties` / `…Names` | `setFurnitureVisibleProperties(List<SortableProperty>)` / `…Names(List<String>)` | List copiée | `FURNITURE_VISIBLE_PROPERTIES` (valeurs de type `List<String>` ou `List<enum>` selon le setter) | `furnitureVisibleProperty`* | vue (colonnes du tableau, déduit) |
-| `furnitureAdditionalProperties` | `setFurnitureAdditionalProperties` | List<ObjectProperty> | `FURNITURE_ADDITIONAL_PROPERTIES` ; peut aussi tronquer les colonnes visibles et le tri | transient | local (configuration de l'application) |
-| `backgroundImage` | `setBackgroundImage` | `BackgroundImage` | `BACKGROUND_IMAGE` | `backgroundImage` | doc (utilisé quand il n'y a pas de niveau ; sinon voir `Level`) |
-| `camera` | `setCamera` | `Camera` (top ou observer) | `CAMERA` | `camera="observerCamera"/"topCamera"` | vue |
-| `topCamera`, `observerCamera` | aucun : instances fixes modifiées en place | `Camera` | événements de la caméra | éléments `topCamera`/`observerCamera` | vue (§13) |
-| `storedCameras` | `setStoredCameras(List<Camera>)` (copie ; `null` → liste vide puis NPE dans `firePropertyChange`) | List<Camera> | `STORED_CAMERAS` | `storedCamera`* | doc : `HomeController.addNotUndoableModificationListeners` les compte comme une modification du home |
-| `environment`, `compass` | aucun | objets | leurs propres événements | oui | doc (§12, §15) |
-| `print` | `setPrint` | `HomePrint` | `PRINT` ; **silencieux** dans `deleteLevel` | `print` | doc (`PageSetupController` poste un edit) |
-| `basePlanLocked` | `setBasePlanLocked` | boolean | `BASE_PLAN_LOCKED` | oui | ambigu : basculé par l'utilisateur, mais aussi **en effet de bord** par les contrôleurs d'ajout et de modification (`PlanController` l. ~5977, 6299, 6363…), avec restauration dans leurs undo |
-| `selectedLevel` | `setSelectedLevel` | Level | `SELECTED_LEVEL` | **`selectedLevel` persisté** | vue, mais structurant : `Home.add*` impose ce niveau aux objets ajoutés |
-| `allLevelsSelection` | `setAllLevelsSelection` | boolean | `ALL_LEVELS_SELECTION` | transient | vue |
-| `selectedItems` | `setSelectedItems`, `deselectItem` | List<Selectable> | `SelectionListener` | transient | vue |
-| `properties` | `setProperty(String, String)` | Map<String,String> | événement nommé comme la propriété, **seulement par écouteur nommé** | `property`* | mixte doc/vue (§16) |
-| `visualProperties` | `setVisualProperty` (déprécié) | Map<String,Object> | **—** | entrée sérialisée `Home` seulement | local |
+| `version` | `setVersion` | long | **—** | `version` | local; rewritten on save (`Home.writeObject`, `HomeXMLExporter.writeAttributes`) |
+| `wallHeight` | none (`final`) | float | — | `wallHeight` | immutable doc (default height of old walls) |
+| `furnitureSortedProperty` / `…Name` | `setFurnitureSortedProperty(SortableProperty)` / `setFurnitureSortedPropertyName(String)` | enum / String | `FURNITURE_SORTED_PROPERTY`; the values carried are an **enum or a String** depending on the setter called | `furnitureSortedProperty` | view (deduced: neither edit nor `MODIFIED`, `FurnitureController.toggleFurnitureSort`) |
+| `furnitureDescendingSorted` | `setFurnitureDescendingSorted` | boolean | `FURNITURE_DESCENDING_SORTED` | yes | view (deduced) |
+| `furnitureVisibleProperties` / `…Names` | `setFurnitureVisibleProperties(List<SortableProperty>)` / `…Names(List<String>)` | copied List | `FURNITURE_VISIBLE_PROPERTIES` (values of type `List<String>` or `List<enum>` depending on the setter) | `furnitureVisibleProperty`* | view (table columns, deduced) |
+| `furnitureAdditionalProperties` | `setFurnitureAdditionalProperties` | List<ObjectProperty> | `FURNITURE_ADDITIONAL_PROPERTIES`; may also truncate the visible columns and the sorting | transient | local (application configuration) |
+| `backgroundImage` | `setBackgroundImage` | `BackgroundImage` | `BACKGROUND_IMAGE` | `backgroundImage` | doc (used when there is no level; otherwise see `Level`) |
+| `camera` | `setCamera` | `Camera` (top or observer) | `CAMERA` | `camera="observerCamera"/"topCamera"` | view |
+| `topCamera`, `observerCamera` | none: fixed instances modified in place | `Camera` | camera events | `topCamera`/`observerCamera` elements | view (§13) |
+| `storedCameras` | `setStoredCameras(List<Camera>)` (copy; `null` → empty list then NPE in `firePropertyChange`) | List<Camera> | `STORED_CAMERAS` | `storedCamera`* | doc: `HomeController.addNotUndoableModificationListeners` counts them as a home modification |
+| `environment`, `compass` | none | objects | their own events | yes | doc (§12, §15) |
+| `print` | `setPrint` | `HomePrint` | `PRINT`; **silent** in `deleteLevel` | `print` | doc (`PageSetupController` posts an edit) |
+| `basePlanLocked` | `setBasePlanLocked` | boolean | `BASE_PLAN_LOCKED` | yes | ambiguous: toggled by the user, but also **as a side effect** by the add and modify controllers (`PlanController` l. ~5977, 6299, 6363…), with restoration in their undo |
+| `selectedLevel` | `setSelectedLevel` | Level | `SELECTED_LEVEL` | **`selectedLevel` persisted** | view, but structuring: `Home.add*` imposes this level on added objects |
+| `allLevelsSelection` | `setAllLevelsSelection` | boolean | `ALL_LEVELS_SELECTION` | transient | view |
+| `selectedItems` | `setSelectedItems`, `deselectItem` | List<Selectable> | `SelectionListener` | transient | view |
+| `properties` | `setProperty(String, String)` | Map<String,String> | event named after the property, **only through a named listener** | `property`* | mixed doc/view (§16) |
+| `visualProperties` | `setVisualProperty` (deprecated) | Map<String,Object> | **—** | serialised `Home` entry only | local |
 
-Collections (`add*` / `delete*`) :
-- `addLevel` calcule `elevationIndex` s'il vaut < 0 et insère le niveau à sa place triée.
-- `addPieceOfFurniture(piece[, index])`, `addRoom(room[, index])` et `addPolyline(polyline[, index])` acceptent un index.
-- `addWall`, `addDimensionLine` et `addLabel` ajoutent en fin de liste, sans index.
-- Les suppressions désélectionnent l'objet, remettent son `level` à `null` (événement `LEVEL`) et émettent `DELETE`.
-- `deleteWall` détache les autres murs qui lui sont joints (événements `WALL_AT_START`/`WALL_AT_END` sur ces murs).
-- `deleteLevel` supprime en cascade, peut changer `selectedLevel` et réécrit `print` sans événement.
-- Changer `ELEVATION` ou `ELEVATION_INDEX` d'un niveau **retrie `Home.levels` sans `CollectionEvent`** (écouteur de `Home.addModelListeners`). L'ordre des niveaux est donc dérivé.
+Collections (`add*` / `delete*`):
+- `addLevel` computes `elevationIndex` if it is < 0 and inserts the level at its sorted place.
+- `addPieceOfFurniture(piece[, index])`, `addRoom(room[, index])` and `addPolyline(polyline[, index])` accept an index.
+- `addWall`, `addDimensionLine` and `addLabel` append at the end of the list, without index.
+- Deletions deselect the object, reset its `level` to `null` (`LEVEL` event) and fire `DELETE`.
+- `deleteWall` detaches the other walls joined to it (`WALL_AT_START`/`WALL_AT_END` events on those walls).
+- `deleteLevel` deletes in cascade, may change `selectedLevel` and rewrites `print` without an event.
+- Changing a level's `ELEVATION` or `ELEVATION_INDEX` **re-sorts `Home.levels` without a `CollectionEvent`** (listener of `Home.addModelListeners`). The order of levels is therefore derived.
 
 ## 4. `Level` (`model/Level.java`)
 
-| Propriété | Setter | Type | Évt | Nature |
+| Property | Setter | Type | Evt | Nature |
 |---|---|---|---|---|
 | name | `setName` | String | `NAME` | doc |
-| elevation | `setElevation` | float | `ELEVATION` | doc ; retrie les niveaux du home |
+| elevation | `setElevation` | float | `ELEVATION` | doc; re-sorts the home's levels |
 | floorThickness | `setFloorThickness` | float | `FLOOR_THICKNESS` | doc |
 | height | `setHeight` | float | `HEIGHT` | doc |
 | backgroundImage | `setBackgroundImage` | `BackgroundImage` | `BACKGROUND_IMAGE` | doc |
-| visible | `setVisible` | boolean | `VISIBLE` | **dérivé/vue** : recalculé par `HomeController3D` (écouteur de `SELECTED_LEVEL` et `ALL_LEVELS_VISIBLE`), `LevelController.modifyLevels` et l'export OBJ (`HomePane`) |
-| viewable | `setViewable` | boolean | `VIEWABLE` | doc (déduit : annulable, `PlanController.toggleSelectedLevelViewability` poste `LevelViewabilityModificationUndoableEdit`) |
-| elevationIndex | `setElevationIndex` | int | `ELEVATION_INDEX` | doc ; peut être fixé par `Home.addLevel` (si < 0) et par `Home.readObject` |
+| visible | `setVisible` | boolean | `VISIBLE` | **derived/view**: recomputed by `HomeController3D` (listener of `SELECTED_LEVEL` and `ALL_LEVELS_VISIBLE`), `LevelController.modifyLevels` and the OBJ export (`HomePane`) |
+| viewable | `setViewable` | boolean | `VIEWABLE` | doc (deduced: undoable, `PlanController.toggleSelectedLevelViewability` posts `LevelViewabilityModificationUndoableEdit`) |
+| elevationIndex | `setElevationIndex` | int | `ELEVATION_INDEX` | doc; may be set by `Home.addLevel` (if < 0) and by `Home.readObject` |
 
-`isViewableAndVisible()` est dérivé.
+`isViewableAndVisible()` is derived.
 
 ## 5. `Wall` (`model/Wall.java`)
 
-| Propriété | Setter | Type | Évt | Remarque |
+| Property | Setter | Type | Evt | Note |
 |---|---|---|---|---|
-| xStart, yStart, xEnd, yEnd | `setXStart`… | float | `X_START`, `Y_START`, `X_END`, `Y_END` | `move(dx,dy)` = 4 événements |
-| arcExtent | `setArcExtent` | Float (null = droit) | `ARC_EXTENT` | |
-| wallAtStart / wallAtEnd | `setWallAtStart/End(Wall)` | Wall | `WALL_AT_START` / `WALL_AT_END` | détache l'**ancien** mur joint (événement sur lui) ; ne pose pas le lien retour |
+| xStart, yStart, xEnd, yEnd | `setXStart`… | float | `X_START`, `Y_START`, `X_END`, `Y_END` | `move(dx,dy)` = 4 events |
+| arcExtent | `setArcExtent` | Float (null = straight) | `ARC_EXTENT` | |
+| wallAtStart / wallAtEnd | `setWallAtStart/End(Wall)` | Wall | `WALL_AT_START` / `WALL_AT_END` | detaches the **previously** joined wall (event on it); does not set the back link |
 | thickness | `setThickness` | float | `THICKNESS` | |
-| height | `setHeight` | Float | `HEIGHT` | null pour les fichiers anciens ; remplacé par `Home.wallHeight` à la lecture (`Home.readObject`) |
-| heightAtEnd | `setHeightAtEnd` | Float (null = mur rectangulaire) | `HEIGHT_AT_END` | |
+| height | `setHeight` | Float | `HEIGHT` | null for old files; replaced by `Home.wallHeight` on read (`Home.readObject`) |
+| heightAtEnd | `setHeightAtEnd` | Float (null = rectangular wall) | `HEIGHT_AT_END` | |
 | left/rightSideColor | `setLeftSideColor`… | Integer | `LEFT_SIDE_COLOR`, `RIGHT_SIDE_COLOR` | |
 | left/rightSideTexture | `setLeftSideTexture`… | `HomeTexture` | `*_TEXTURE` | |
 | left/rightSideShininess | | float | `*_SHININESS` | |
 | left/rightSideBaseboard | | `Baseboard` | `*_BASEBOARD` | |
-| pattern | `setPattern(TextureImage)` | motif du catalogue | `PATTERN` | comparé par identité ; XML = nom, résolu dans les préférences locales |
+| pattern | `setPattern(TextureImage)` | catalogue pattern | `PATTERN` | compared by identity; XML = name, resolved in the local preferences |
 | topColor | `setTopColor` | Integer | `TOP_COLOR` | |
 | level | `setLevel` | Level | `LEVEL` | |
-| symmetric | aucun | boolean | — | toujours `true` sauf pour d'anciens murs désérialisés (commentaire de `Wall.getPoints`) |
+| symmetric | none | boolean | — | always `true` except for old deserialised walls (comment in `Wall.getPoints`) |
 
-Dérivés : `getPoints()`, qui dépend des murs joints (dont les jonctions sont prises en compte), ainsi que la forme, `getLength()`, `isTrapezoidal()`, `isAtLevel()` et le centre de l'arc. `clone()` remet `wallAtStart/End` et `level` à `null`. `Wall.clone(List)` et `duplicate(List)` rétablissent les jonctions internes à la liste.
+Derived: `getPoints()`, which depends on the joined walls (whose joins are taken into account), as well as the shape, `getLength()`, `isTrapezoidal()`, `isAtLevel()` and the arc centre. `clone()` resets `wallAtStart/End` and `level` to `null`. `Wall.clone(List)` and `duplicate(List)` restore the joins internal to the list.
 
 ## 6. `Room` (`model/Room.java`)
 
-| Propriété | Setter | Type | Évt |
+| Property | Setter | Type | Evt |
 |---|---|---|---|
-| name, nameXOffset, nameYOffset, nameStyle, nameAngle (normalisé) | `setName`… | String / float / `TextStyle` | `NAME`, `NAME_X_OFFSET`, `NAME_Y_OFFSET`, `NAME_STYLE`, `NAME_ANGLE` |
-| points | `setPoints(float[][])`, `addPoint(x,y[,i])`, `setPoint(x,y,i)`, `removePoint(i)`, `move` | float[][] (au moins 2 points au constructeur, au moins 1 dans `removePoint`) | `POINTS` (tableau complet) |
-| areaVisible, areaXOffset, areaYOffset, areaStyle, areaAngle (normalisé) | | boolean / float / `TextStyle` | `AREA_*` |
+| name, nameXOffset, nameYOffset, nameStyle, nameAngle (normalised) | `setName`… | String / float / `TextStyle` | `NAME`, `NAME_X_OFFSET`, `NAME_Y_OFFSET`, `NAME_STYLE`, `NAME_ANGLE` |
+| points | `setPoints(float[][])`, `addPoint(x,y[,i])`, `setPoint(x,y,i)`, `removePoint(i)`, `move` | float[][] (at least 2 points in the constructor, at least 1 in `removePoint`) | `POINTS` (full array) |
+| areaVisible, areaXOffset, areaYOffset, areaStyle, areaAngle (normalised) | | boolean / float / `TextStyle` | `AREA_*` |
 | floorVisible, floorColor, floorTexture, floorShininess | | boolean / Integer / `HomeTexture` / float | `FLOOR_*` |
-| ceilingVisible, ceilingColor, ceilingTexture, ceilingShininess, ceilingFlat | | idem / boolean | `CEILING_*`, `CEILING_FLAT` |
+| ceilingVisible, ceilingColor, ceilingTexture, ceilingShininess, ceilingFlat | | same / boolean | `CEILING_*`, `CEILING_FLAT` |
 | level | `setLevel` | Level | `LEVEL` |
 
-Valeurs par défaut du constructeur : `areaVisible`, `floorVisible`, `ceilingVisible`, `ceilingFlat` = true ; `nameYOffset` = -40. L'aire et la forme sont dérivées (caches).
+Constructor defaults: `areaVisible`, `floorVisible`, `ceilingVisible`, `ceilingFlat` = true; `nameYOffset` = -40. Area and shape are derived (caches).
 
 ## 7. `Polyline` (`model/Polyline.java`)
 
-| Propriété | Setter | Type | Évt | Remarque |
+| Property | Setter | Type | Evt | Note |
 |---|---|---|---|---|
 | points | `setPoints`, `addPoint`, `setPoint`, `removePoint`, `move` | float[][] | `POINTS` | |
 | thickness | | float | `THICKNESS` | |
-| capStyle, joinStyle, startArrowStyle, endArrowStyle | | enums (persistés par nom) | `CAP_STYLE`, `JOIN_STYLE`, `START_ARROW_STYLE`, `END_ARROW_STYLE` | |
-| dashStyle | `setDashStyle` | enum | `DASH_PATTERN` **puis** `DASH_STYLE` | remet `dashPattern` à null si le style n'est pas CUSTOMIZED |
-| dashPattern | `setDashPattern(float[])` | float[] (copié) | `DASH_PATTERN` + `DASH_STYLE` (→ CUSTOMIZED) | se change en `setDashStyle` si le motif correspond à un style prédéfini |
+| capStyle, joinStyle, startArrowStyle, endArrowStyle | | enums (persisted by name) | `CAP_STYLE`, `JOIN_STYLE`, `START_ARROW_STYLE`, `END_ARROW_STYLE` | |
+| dashStyle | `setDashStyle` | enum | `DASH_PATTERN` **then** `DASH_STYLE` | resets `dashPattern` to null if the style is not CUSTOMIZED |
+| dashPattern | `setDashPattern(float[])` | float[] (copied) | `DASH_PATTERN` + `DASH_STYLE` (→ CUSTOMIZED) | turns into `setDashStyle` if the pattern matches a predefined style |
 | dashOffset | | float | `DASH_OFFSET` | |
 | closedPath | | boolean | `CLOSED_PATH` | |
 | color | | int | `COLOR` | |
-| elevation | `setElevation` | float (champ `Float`) | `ELEVATION` | **ignoré** si la polyligne n'est pas visible en 3D (`elevation == null`) |
-| visibleIn3D | `setVisibleIn3D` | boolean (= `elevation != null`) | `VISIBLE_IN_3D` | met l'élévation à 0 ou `null` **sans** `ELEVATION` ; il faut appliquer `VISIBLE_IN_3D` avant `ELEVATION` |
+| elevation | `setElevation` | float (`Float` field) | `ELEVATION` | **ignored** if the polyline is not visible in 3D (`elevation == null`) |
+| visibleIn3D | `setVisibleIn3D` | boolean (= `elevation != null`) | `VISIBLE_IN_3D` | sets the elevation to 0 or `null` **without** `ELEVATION`; `VISIBLE_IN_3D` must be applied before `ELEVATION` |
 | level | | Level | `LEVEL` | |
 
 ## 8. `DimensionLine` (`model/DimensionLine.java`)
 
-| Propriété | Type | Évt |
+| Property | Type | Evt |
 |---|---|---|
 | xStart, yStart, elevationStart, xEnd, yEnd, elevationEnd | float | `X_START`, `Y_START`, `ELEVATION_START`, `X_END`, `Y_END`, `ELEVATION_END` |
 | offset, endMarkSize, pitch | float | `OFFSET`, `END_MARK_SIZE`, `PITCH` |
@@ -212,244 +212,244 @@ Valeurs par défaut du constructeur : `areaVisible`, `floorVisible`, `ceilingVis
 | visibleIn3D | boolean | `VISIBLE_IN_3D` |
 | level | Level | `LEVEL` |
 
-Aucune référence au meuble ou au mur coté : seulement des coordonnées. `move` émet 4 événements.
+No reference to the measured piece of furniture or wall: only coordinates. `move` fires 4 events.
 
 ## 9. `Label` (`model/Label.java`)
 
-| Propriété | Type | Évt | Remarque |
+| Property | Type | Evt | Note |
 |---|---|---|---|
 | text | String | `TEXT` | |
 | x, y, elevation | float | `X`, `Y`, `ELEVATION` | |
-| style | `TextStyle` | `STYLE` | null = style par défaut des préférences (déduit) |
+| style | `TextStyle` | `STYLE` | null = default style from the preferences (deduced) |
 | color, outlineColor | Integer | `COLOR`, `OUTLINE_COLOR` | |
-| angle | float (normalisé) | `ANGLE` | |
-| pitch | Float (null = non visible en 3D ; normalisé) | `PITCH` | |
+| angle | float (normalised) | `ANGLE` | |
+| pitch | Float (null = not visible in 3D; normalised) | `PITCH` | |
 | level | Level | `LEVEL` | |
 
 ## 10. `HomePieceOfFurniture` (`model/HomePieceOfFurniture.java`)
 
-| Propriété | Setter | Type | Évt | Contrainte / remarque |
+| Property | Setter | Type | Evt | Constraint / note |
 |---|---|---|---|---|
 | catalogId | `setCatalogId` (6.5) | String | `CATALOG_ID` | |
-| name, nameVisible, nameXOffset, nameYOffset, nameStyle, nameAngle | | String / boolean / float / `TextStyle` | `NAME`, `NAME_VISIBLE`, `NAME_X_OFFSET`, `NAME_Y_OFFSET`, `NAME_STYLE`, `NAME_ANGLE` | nameAngle normalisé |
+| name, nameVisible, nameXOffset, nameYOffset, nameStyle, nameAngle | | String / boolean / float / `TextStyle` | `NAME`, `NAME_VISIBLE`, `NAME_X_OFFSET`, `NAME_Y_OFFSET`, `NAME_STYLE`, `NAME_ANGLE` | nameAngle normalised |
 | description, information, creator, license | | String | `DESCRIPTION`, `INFORMATION`, `CREATOR`, `LICENSE` | |
-| icon, planIcon, model | `setIcon`… (6.5) | `Content` | `ICON`, `PLAN_ICON`, `MODEL` | comparés par `equals` (URL) ; la remarque sur les URL locales de `sh3d-plugin-api.md` s'applique (§6) |
-| modelSize | `setModelSize` | Long | **—** | calculé au chargement (`io/DefaultHomeInputStream`) |
-| width, depth, height | `setWidth`… / `scale(f)` | float | `WIDTH`, `DEPTH`, `HEIGHT` | `IllegalStateException` si `!isResizable()` |
-| widthInPlan, depthInPlan, heightInPlan | `set*InPlan` | float | `WIDTH_IN_PLAN`… | **dérivés mais persistés** : recalculés par `PlanController.furnitureSizeChangeListener` à partir du modèle 3D (§11) |
+| icon, planIcon, model | `setIcon`… (6.5) | `Content` | `ICON`, `PLAN_ICON`, `MODEL` | compared by `equals` (URL); the note on local URLs in `sh3d-plugin-api.md` applies (§6) |
+| modelSize | `setModelSize` | Long | **—** | computed on load (`io/DefaultHomeInputStream`) |
+| width, depth, height | `setWidth`… / `scale(f)` | float | `WIDTH`, `DEPTH`, `HEIGHT` | `IllegalStateException` if `!isResizable()` |
+| widthInPlan, depthInPlan, heightInPlan | `set*InPlan` | float | `WIDTH_IN_PLAN`… | **derived but persisted**: recomputed by `PlanController.furnitureSizeChangeListener` from the 3D model (§11) |
 | elevation | | float | `ELEVATION` | |
-| x, y, angle | | float | `X`, `Y`, `ANGLE` | angle normalisé ; `move` = 2 événements |
-| pitch, roll | | float | `PITCH`, `ROLL` | normalisés ; `IllegalStateException` si `!isHorizontallyRotatable()` |
+| x, y, angle | | float | `X`, `Y`, `ANGLE` | angle normalised; `move` = 2 events |
+| pitch, roll | | float | `PITCH`, `ROLL` | normalised; `IllegalStateException` if `!isHorizontallyRotatable()` |
 | movable, visible | | boolean | `MOVABLE`, `VISIBLE` | |
-| color | | Integer | `COLOR` | `IllegalStateException` si `!isTexturable()` |
-| texture | | `HomeTexture` | `TEXTURE` | idem |
-| modelMaterials | `setModelMaterials(HomeMaterial[])` | tableau copié | `MODEL_MATERIALS` | idem |
-| shininess | | Float | `SHININESS` | idem |
-| modelRotation | `setModelRotation(float[][])` | 3×3, copie profonde | `MODEL_ROTATION` | |
-| modelFlags | `setModelFlags(int)` (7.0) ; `setBackFaceShown` (déprécié) délègue | int | `MODEL_FLAGS` | |
-| modelMirrored | | boolean | `MODEL_MIRRORED` | `IllegalStateException` si `!isResizable()` |
-| modelCenteredAtOrigin | `setModelCenteredAtOrigin` | boolean | **—** | fixé au chargement (`HomeXMLHandler`) |
-| modelTransformations | `setModelTransformations(Transformation[])` | tableau copié | **`MODEL_MATERIALS`** (bug) | |
-| staircaseCutOutShape | | String (chemin SVG) | `STAIRCASE_CUT_OUT_SHAPE` | |
+| color | | Integer | `COLOR` | `IllegalStateException` if `!isTexturable()` |
+| texture | | `HomeTexture` | `TEXTURE` | same |
+| modelMaterials | `setModelMaterials(HomeMaterial[])` | copied array | `MODEL_MATERIALS` | same |
+| shininess | | Float | `SHININESS` | same |
+| modelRotation | `setModelRotation(float[][])` | 3×3, deep copy | `MODEL_ROTATION` | |
+| modelFlags | `setModelFlags(int)` (7.0); `setBackFaceShown` (deprecated) delegates | int | `MODEL_FLAGS` | |
+| modelMirrored | | boolean | `MODEL_MIRRORED` | `IllegalStateException` if `!isResizable()` |
+| modelCenteredAtOrigin | `setModelCenteredAtOrigin` | boolean | **—** | set on load (`HomeXMLHandler`) |
+| modelTransformations | `setModelTransformations(Transformation[])` | copied array | **`MODEL_MATERIALS`** (bug) | |
+| staircaseCutOutShape | | String (SVG path) | `STAIRCASE_CUT_OUT_SHAPE` | |
 | price, valueAddedTaxPercentage | | BigDecimal | `PRICE`, `VALUE_ADDED_TAX_PERCENTAGE` | |
 | currency | | String | `CURRENCY` | |
 | level | | Level | `LEVEL` | |
-| doorOrWindow, resizable, deformable, texturable, horizontallyRotatable, dropOnTopElevation | **aucun** | boolean / float | — | copiés du catalogue au constructeur, persistés en XML |
+| doorOrWindow, resizable, deformable, texturable, horizontallyRotatable, dropOnTopElevation | **none** | boolean / float | — | copied from the catalogue in the constructor, persisted in XML |
 
-Dérivés : `getPoints()`, `getGroundElevation()`, `isAtLevel()`, `isHorizontallyRotated()`, `getValueAddedTax()`, `getPriceValueAddedTaxIncluded()`, `isBottomLeftPointAt()` et la suite. `clone()` remet `level` à `null`.
+Derived: `getPoints()`, `getGroundElevation()`, `isAtLevel()`, `isHorizontallyRotated()`, `getValueAddedTax()`, `getPriceValueAddedTaxIncluded()`, `isBottomLeftPointAt()` and so on. `clone()` resets `level` to `null`.
 
 ### 10.1 `HomeDoorOrWindow` (`model/HomeDoorOrWindow.java`)
 
-| Propriété | Type | Évt | Remarque |
+| Property | Type | Evt | Note |
 |---|---|---|---|
-| wallThickness, wallDistance, wallWidth, wallLeft, wallHeight, wallTop | float (rapports à la taille de la porte) | `WALL_THICKNESS`… | réglés par le dialogue (`HomeFurnitureController`), pas par les murs |
-| sashes | `Sash[]` (copié) | `SASHES` | |
+| wallThickness, wallDistance, wallWidth, wallLeft, wallHeight, wallTop | float (ratios to the door's size) | `WALL_THICKNESS`… | set by the dialog (`HomeFurnitureController`), not by the walls |
+| sashes | `Sash[]` (copied) | `SASHES` | |
 | cutOutShape | String (SVG) | `CUT_OUT_SHAPE` | |
 | wallCutOutOnBothSides | boolean | `WALL_CUT_OUT_ON_BOTH_SIDES` | |
 | widthDepthDeformable | boolean | `WIDTH_DEPTH_DEFORMABLE` | |
-| boundToWall | boolean | `BOUND_TO_WALL` | **remis à `false` sans événement** par `setX/setY/setAngle/setDepth` quand la valeur change ; `duplicate()` le met à `false` |
+| boundToWall | boolean | `BOUND_TO_WALL` | **reset to `false` without an event** by `setX/setY/setAngle/setDepth` when the value changes; `duplicate()` sets it to `false` |
 
-`boundToWall` est posé par `PlanController.adjustPieceOfFurnitureOnWallAt`, qui fait `setAngle/setX/setY` puis `setBoundToWall(...)`, et par `moveItems`, qui le recalcule par intersection géométrique avec les murs. Il sert au magnétisme. Rien dans le modèle ne fait suivre un mur par une porte.
+`boundToWall` is set by `PlanController.adjustPieceOfFurnitureOnWallAt`, which does `setAngle/setX/setY` then `setBoundToWall(...)`, and by `moveItems`, which recomputes it by geometric intersection with the walls. It is used for magnetism. Nothing in the model makes a door follow a wall.
 
 ### 10.2 `HomeLight` (`model/HomeLight.java`)
 
-`power` (float, `POWER`) ; `lightSources` (`LightSource[]` copié, `LIGHT_SOURCES`) ; `lightSourceMaterialNames` (`String[]` copié, `LIGHT_SOURCE_MATERIAL_NAMES`, 7.0). Ce dernier désigne des noms de matériaux du modèle 3D : c'est une référence textuelle interne au `Content` du meuble.
+`power` (float, `POWER`); `lightSources` (copied `LightSource[]`, `LIGHT_SOURCES`); `lightSourceMaterialNames` (copied `String[]`, `LIGHT_SOURCE_MATERIAL_NAMES`, 7.0). The latter designates material names of the 3D model: it is a textual reference internal to the piece's `Content`.
 
 ### 10.3 `HomeShelfUnit` (7.2, `model/HomeShelfUnit.java`)
 
-`shelfElevations` (`float[]` copié, `SHELF_ELEVATIONS`) ; `shelfBoxes` (`BoxBounds[]` copié, `SHELF_BOXES`).
+`shelfElevations` (copied `float[]`, `SHELF_ELEVATIONS`); `shelfBoxes` (copied `BoxBounds[]`, `SHELF_BOXES`).
 
 ### 10.4 `HomeFurnitureGroup` (`model/HomeFurnitureGroup.java`)
 
-- **Champs propres, tous dérivés et recalculés par `updateLocationAndSize`** : `furniture`, `resizable`, `deformable`, `texturable`, `doorOrWindow`, `fixedWidth/Depth/Height`, `dropOnTopElevation`, `currency`.
-- **Constructeur** : retire le `level` de chaque enfant et recalcule son élévation par rapport au niveau le plus bas (événements `ELEVATION`/`LEVEL` sur les enfants, avant l'ajout du groupe au home).
-- **Propagation aux enfants** : `setX/Y`, `setAngle`, `setWidth/Depth/Height`, `scale`, `setElevation` et `setModelMirrored` modifient les enfants par delta relatif. L'écouteur interne est retiré pendant l'opération, puis le setter du groupe émet son propre événement. `setVisible` et `setLevel` propagent la valeur absolue.
-- **Relais sans événement du groupe** : `setColor`, `setTexture`, `setModelMaterials`, `setShininess` et `setModelTransformations` sont relayés aux enfants (si `texturable`, ou `deformable` pour les transformations). Les getters du groupe renvoient `null`.
-- **Opérations refusées** : `setIcon`, `setPlanIcon`, `setModel`, `setModelSize`, `setModelRotation`, `setModelFlags`, `setBackFaceShown` et `setStaircaseCutOutShape` lèvent `IllegalStateException`. `setPrice` lève `UnsupportedOperationException` si un enfant a un prix.
-- **Recalcul automatique** : `LocationAndSizeChangeListener` recalcule le groupe quand un enfant émet X, Y, ELEVATION, ANGLE ou `*_IN_PLAN`. Le groupe émet alors X/Y/ELEVATION/WIDTH… comme effet secondaire.
-- **Ajout et retrait d'enfants** : `addPieceOfFurniture` et `deletePieceOfFurniture` sont **package-private**. On passe par `Home.addPieceOfFurnitureToGroup` et `Home.deletePieceOfFurniture`. Un groupe ne peut pas devenir vide.
+- **Own fields, all derived and recomputed by `updateLocationAndSize`**: `furniture`, `resizable`, `deformable`, `texturable`, `doorOrWindow`, `fixedWidth/Depth/Height`, `dropOnTopElevation`, `currency`.
+- **Constructor**: removes each child's `level` and recomputes its elevation relative to the lowest level (`ELEVATION`/`LEVEL` events on the children, before the group is added to the home).
+- **Propagation to children**: `setX/Y`, `setAngle`, `setWidth/Depth/Height`, `scale`, `setElevation` and `setModelMirrored` modify the children by relative delta. The internal listener is removed during the operation, then the group's setter fires its own event. `setVisible` and `setLevel` propagate the absolute value.
+- **Relayed without a group event**: `setColor`, `setTexture`, `setModelMaterials`, `setShininess` and `setModelTransformations` are relayed to the children (if `texturable`, or `deformable` for transformations). The group's getters return `null`.
+- **Refused operations**: `setIcon`, `setPlanIcon`, `setModel`, `setModelSize`, `setModelRotation`, `setModelFlags`, `setBackFaceShown` and `setStaircaseCutOutShape` throw `IllegalStateException`. `setPrice` throws `UnsupportedOperationException` if a child has a price.
+- **Automatic recomputation**: `LocationAndSizeChangeListener` recomputes the group when a child fires X, Y, ELEVATION, ANGLE or `*_IN_PLAN`. The group then fires X/Y/ELEVATION/WIDTH… as a side effect.
+- **Adding and removing children**: `addPieceOfFurniture` and `deletePieceOfFurniture` are **package-private**. Go through `Home.addPieceOfFurnitureToGroup` and `Home.deletePieceOfFurniture`. A group cannot become empty.
 
-## 11. Cascades : écouteurs des contrôleurs qui modifient le modèle
+## 11. Cascades: controller listeners that modify the model
 
-Ce sont des mutations locales déclenchées par n'importe quelle modification, y compris une opération distante.
+These are local mutations triggered by any modification, including a remote operation.
 
-| Source | Déclencheur | Mutation |
+| Source | Trigger | Mutation |
 |---|---|---|
-| `viewcontroller/PlanController` (`furnitureSizeChangeListener`) | meuble : `MODEL`, `MODEL_MIRRORED`, `MODEL_ROTATION`, `WIDTH`, `DEPTH`, `HEIGHT`, `ROLL`, `PITCH` | `setWidthInPlan/DepthInPlan/HeightInPlan` (calcul 3D, sinon proportionnel pour WIDTH) |
-| `PlanController` (constructeur) | `CollectionEvent` sur les niveaux | `observerCamera.setFixedSize(levels.size() >= 2)` |
-| `PlanController.wallChangeListener` | géométrie d'un mur | désélectionne le mur s'il n'est plus au niveau sélectionné |
-| `HomeController` (écouteur des niveaux) | `ADD` d'un niveau | `home.setSelectedLevel(nouveauNiveau)` |
-| `HomeController3D` | `SELECTED_LEVEL`, élévation du niveau sélectionné | `observerCamera.setZ(...)` si `observerCameraElevationAdjusted` |
-| `HomeController3D` | `SELECTED_LEVEL`, `ALL_LEVELS_VISIBLE` | `Level.setVisible` sur tous les niveaux |
-| `Home.addModelListeners` | `ELEVATION`/`ELEVATION_INDEX` d'un niveau | retri silencieux de `Home.levels` |
-| `HomeFurnitureGroup.LocationAndSizeChangeListener` | X, Y, ELEVATION, ANGLE, `*_IN_PLAN` d'un enfant | géométrie du groupe |
+| `viewcontroller/PlanController` (`furnitureSizeChangeListener`) | piece of furniture: `MODEL`, `MODEL_MIRRORED`, `MODEL_ROTATION`, `WIDTH`, `DEPTH`, `HEIGHT`, `ROLL`, `PITCH` | `setWidthInPlan/DepthInPlan/HeightInPlan` (3D computation, otherwise proportional for WIDTH) |
+| `PlanController` (constructor) | `CollectionEvent` on levels | `observerCamera.setFixedSize(levels.size() >= 2)` |
+| `PlanController.wallChangeListener` | a wall's geometry | deselects the wall if it is no longer at the selected level |
+| `HomeController` (levels listener) | `ADD` of a level | `home.setSelectedLevel(newLevel)` |
+| `HomeController3D` | `SELECTED_LEVEL`, elevation of the selected level | `observerCamera.setZ(...)` if `observerCameraElevationAdjusted` |
+| `HomeController3D` | `SELECTED_LEVEL`, `ALL_LEVELS_VISIBLE` | `Level.setVisible` on all levels |
+| `Home.addModelListeners` | a level's `ELEVATION`/`ELEVATION_INDEX` | silent re-sort of `Home.levels` |
+| `HomeFurnitureGroup.LocationAndSizeChangeListener` | a child's X, Y, ELEVATION, ANGLE, `*_IN_PLAN` | the group's geometry |
 
-Conséquence (déduit) : pendant l'application d'une opération distante, il faut marquer les mutations comme « distantes », ignorer les cascades, et restaurer `selectedLevel` (`Home.add*` utilise `selectedLevel`, et l'ajout d'un niveau le change).
+Consequence (deduced): while applying a remote operation, mutations must be marked as "remote", cascades ignored, and `selectedLevel` restored (`Home.add*` uses `selectedLevel`, and adding a level changes it).
 
 ## 12. `HomeEnvironment` (`model/HomeEnvironment.java`)
 
-| Propriété | Type | Évt | Nature |
+| Property | Type | Evt | Nature |
 |---|---|---|---|
 | groundColor, groundTexture | int / `HomeTexture` | `GROUND_COLOR`, `GROUND_TEXTURE` | doc |
 | backgroundImageVisibleOnGround3D | boolean | `BACKGROUND_IMAGE_VISIBLE_ON_GROUND_3D` | doc |
 | skyColor, skyTexture | int / `HomeTexture` | `SKY_COLOR`, `SKY_TEXTURE` | doc |
 | lightColor | int | `LIGHT_COLOR` | doc |
-| ceilingLightColor (`setCeillingLightColor`, sic) | int | `CEILING_LIGHT_COLOR` | doc (rendu photo) |
-| wallsAlpha | float | `WALLS_ALPHA` | doc (transparence des murs en 3D ; arguable) |
+| ceilingLightColor (`setCeillingLightColor`, sic) | int | `CEILING_LIGHT_COLOR` | doc (photo rendering) |
+| wallsAlpha | float | `WALLS_ALPHA` | doc (wall transparency in 3D; arguable) |
 | drawingMode | enum | `DRAWING_MODE` | doc |
 | subpartSizeUnderLight | float | `SUBPART_SIZE_UNDER_LIGHT` | doc |
-| allLevelsVisible | boolean | `ALL_LEVELS_VISIBLE` | **vue** (`HomeController3D.displayAllLevels/displaySelectedLevel`, sans edit) |
-| observerCameraElevationAdjusted | boolean | `OBSERVER_CAMERA_ELEVATION_ADJUSTED` | doc ou vue (marque `MODIFIED`) |
-| photoWidth, photoHeight, photoAspectRatio, photoQuality | int / enum | `PHOTO_*` | réglages de rendu ; avec `VIEW_3D_RATIO`, la taille dépend de la vue 3D locale (`HomeController` ignore alors ces changements) |
-| videoWidth, videoAspectRatio, videoQuality, videoSpeed, videoFrameRate | int / enum / float | `VIDEO_*` | réglages de rendu |
-| cameraPath | `setVideoCameraPath(List<Camera>)` (copie) | `VIDEO_CAMERA_PATH` | doc (caméras `duplicate()`, nouveaux ids, `VideoPanel.recordCameraLocation`) |
+| allLevelsVisible | boolean | `ALL_LEVELS_VISIBLE` | **view** (`HomeController3D.displayAllLevels/displaySelectedLevel`, no edit) |
+| observerCameraElevationAdjusted | boolean | `OBSERVER_CAMERA_ELEVATION_ADJUSTED` | doc or view (marks `MODIFIED`) |
+| photoWidth, photoHeight, photoAspectRatio, photoQuality | int / enum | `PHOTO_*` | rendering settings; with `VIEW_3D_RATIO`, the size depends on the local 3D view (`HomeController` then ignores these changes) |
+| videoWidth, videoAspectRatio, videoQuality, videoSpeed, videoFrameRate | int / enum / float | `VIDEO_*` | rendering settings |
+| cameraPath | `setVideoCameraPath(List<Camera>)` (copy) | `VIDEO_CAMERA_PATH` | doc (`duplicate()` cameras, new ids, `VideoPanel.recordCameraLocation`) |
 
-`HomeController.addNotUndoableModificationListeners` marque le home modifié pour `STORED_CAMERAS`, `OBSERVER_CAMERA_ELEVATION_ADJUSTED`, `VIDEO_*`, `CEILING_LIGHT_COLOR`, `PHOTO_QUALITY`, `PHOTO_ASPECT_RATIO`, `PHOTO_WIDTH/HEIGHT` (hors `VIEW_3D_RATIO`) et `TIME`/`LENS` des caméras top et observer. C'est l'indicateur le plus fiable de ce que SH3D considère comme « document » sans undo.
+`HomeController.addNotUndoableModificationListeners` marks the home modified for `STORED_CAMERAS`, `OBSERVER_CAMERA_ELEVATION_ADJUSTED`, `VIDEO_*`, `CEILING_LIGHT_COLOR`, `PHOTO_QUALITY`, `PHOTO_ASPECT_RATIO`, `PHOTO_WIDTH/HEIGHT` (except with `VIEW_3D_RATIO`) and `TIME`/`LENS` of the top and observer cameras. It is the most reliable indicator of what SH3D considers "document" without undo.
 
 ## 13. `Camera` / `ObserverCamera` (`model/Camera.java`, `model/ObserverCamera.java`)
 
-| Propriété | Type | Évt | Remarque |
+| Property | Type | Evt | Note |
 |---|---|---|---|
-| name | String | `NAME` | caméras mémorisées |
+| name | String | `NAME` | stored cameras |
 | x, y, z, yaw, pitch, fieldOfView | float | `X`, `Y`, `Z`, `YAW`, `PITCH`, `FIELD_OF_VIEW` | `setCamera(Camera)` = 6 setters |
-| time | long (UTC) | `TIME` | heure du rendu (soleil) |
-| lens | enum (persisté par nom) | `LENS` | |
+| time | long (UTC) | `TIME` | rendering time (sun) |
+| lens | enum (persisted by name) | `LENS` | |
 | renderer | String | `RENDERER` | |
-| fixedSize (`ObserverCamera`) | boolean | `WIDTH`/`DEPTH`/`HEIGHT` seulement s'ils changent | dérivé du nombre de niveaux (§11) |
-| planScale (`ObserverCamera`) | float, transient | `WIDTH`/`DEPTH`/`HEIGHT` | vue : suit le zoom du plan (`PlanController.setScale`) |
+| fixedSize (`ObserverCamera`) | boolean | `WIDTH`/`DEPTH`/`HEIGHT` only if they change | derived from the number of levels (§11) |
+| planScale (`ObserverCamera`) | float, transient | `WIDTH`/`DEPTH`/`HEIGHT` | view: follows the plan zoom (`PlanController.setScale`) |
 
-`ObserverCamera.setZ` émet aussi `WIDTH/DEPTH/HEIGHT`, qui sont dérivés de z, `fixedSize` et `planScale`.
+`ObserverCamera.setZ` also fires `WIDTH/DEPTH/HEIGHT`, which are derived from z, `fixedSize` and `planScale`.
 
-Nature (déduit) : la position de la caméra active est modifiée en continu par la navigation 3D sans aucun edit (`HomeController3D`), et ne marque pas `MODIFIED`. C'est de la **vue**, par participant. L'heure et l'objectif (`time`, `lens`) marquent `MODIFIED` : réglage de rendu, ambigu. Le visiteur est sélectionnable et déplaçable dans le plan (`PlanController.moveItems` ne poste pas d'edit pour une caméra).
+Nature (deduced): the active camera's position is modified continuously by 3D navigation without any edit (`HomeController3D`), and does not mark `MODIFIED`. It is **view**, per participant. Time and lens (`time`, `lens`) mark `MODIFIED`: a rendering setting, ambiguous. The visitor is selectable and movable in the plan (`PlanController.moveItems` posts no edit for a camera).
 
-## 14. Objets valeur
+## 14. Value objects
 
-| Classe | Champs | Mutable ? | Copies |
+| Class | Fields | Mutable? | Copies |
 |---|---|---|---|
-| `HomeTexture` | catalogId, name, creator, image (`Content`), width, height, xOffset, yOffset, angle, scale, fittingArea, leftToRightOriented | **`setFittingArea` (7.0) sans événement et sans appelant dans SH3D** ; `scale` n'est affecté qu'en lecture | `equals` ignore catalogId et creator |
-| `HomeMaterial` | name, key, color, texture, shininess | non (`final`) | |
-| `TextStyle` | fontName, fontSize, bold, italic, alignment | non (`alignment` n'est affecté qu'au constructeur et à la lecture) ; `derive*Style` crée une nouvelle instance | cache interne d'instances |
-| `Baseboard` | thickness, height, color, texture | non | `getInstance` + cache |
-| `BackgroundImage` | image (`Content`), scaleDistance, points d'échelle, xOrigin, yOrigin, invisible | non | |
-| `HomePrint` | orientation, papier, marges, furniture/plan/view3DPrinted, **printedLevels (List<Level>)**, planScale, header/footerFormat | non, mais `printedLevels` est un `unmodifiableList` **non copié** de la liste de l'appelant | référence des `Level` |
-| `Sash` | xAxis, yAxis, width, startAngle, endAngle | non | |
-| `LightSource` | x, y, z, color, diameter | non | |
-| `Transformation` | name, matrix (4×3) | `final`, mais **le constructeur garde le tableau de l'appelant** ; `getMatrix()` copie | |
-| `BoxBounds` | xLower … zUpper | non | |
-| `Content` (`tools/URLContent`…) | URL | non | `equals` sur l'URL : locale à chaque machine |
+| `HomeTexture` | catalogId, name, creator, image (`Content`), width, height, xOffset, yOffset, angle, scale, fittingArea, leftToRightOriented | **`setFittingArea` (7.0) without event and without caller in SH3D**; `scale` is assigned only on read | `equals` ignores catalogId and creator |
+| `HomeMaterial` | name, key, color, texture, shininess | no (`final`) | |
+| `TextStyle` | fontName, fontSize, bold, italic, alignment | no (`alignment` is assigned only in the constructor and on read); `derive*Style` creates a new instance | internal instance cache |
+| `Baseboard` | thickness, height, color, texture | no | `getInstance` + cache |
+| `BackgroundImage` | image (`Content`), scaleDistance, scale points, xOrigin, yOrigin, invisible | no | |
+| `HomePrint` | orientation, paper, margins, furniture/plan/view3DPrinted, **printedLevels (List<Level>)**, planScale, header/footerFormat | no, but `printedLevels` is an `unmodifiableList` **not copied** from the caller's list | references `Level`s |
+| `Sash` | xAxis, yAxis, width, startAngle, endAngle | no | |
+| `LightSource` | x, y, z, color, diameter | no | |
+| `Transformation` | name, matrix (4×3) | `final`, but **the constructor keeps the caller's array**; `getMatrix()` copies | |
+| `BoxBounds` | xLower … zUpper | no | |
+| `Content` (`tools/URLContent`…) | URL | no | `equals` on the URL: local to each machine |
 
-Ces objets sont partagés entre plusieurs objets du modèle (même texture, même `Content` de modèle 3D). Il faut les remplacer, jamais les modifier.
+These objects are shared between several model objects (same texture, same 3D model `Content`). They must be replaced, never modified.
 
 ## 15. `Compass` (`model/Compass.java`)
 
-`x`, `y`, `diameter`, `visible`, `northDirection`, `latitude`, `longitude` (float/boolean, événement du même nom) ; `timeZone` (String id, `TIME_ZONE`, `IllegalArgumentException` si null). Le constructeur initialise `timeZone = TimeZone.getDefault()` et la latitude/longitude à partir de ce fuseau. Un `new Home()` diffère donc selon la machine : la boussole doit venir du snapshot de l'hôte (déduit).
+`x`, `y`, `diameter`, `visible`, `northDirection`, `latitude`, `longitude` (float/boolean, event of the same name); `timeZone` (String id, `TIME_ZONE`, `IllegalArgumentException` if null). The constructor initialises `timeZone = TimeZone.getDefault()` and the latitude/longitude from that time zone. A `new Home()` therefore differs from one machine to another: the compass must come from the host's snapshot (deduced).
 
-## 16. Propriétés personnalisées du home qui sont de l'état de vue
+## 16. Custom home properties that are view state
 
-Toutes sont écrites par `controller.setHomeProperty(...)` → `Home.setProperty`, et persistées dans `Home.xml` (`<property>`). Elles passent par le même mécanisme que les propriétés des plugins.
+All are written by `controller.setHomeProperty(...)` → `Home.setProperty`, and persisted in `Home.xml` (`<property>`). They go through the same mechanism as plugin properties.
 
-| Clé | Écrite par |
+| Key | Written by |
 |---|---|
-| `com.eteks.sweethome3d.SweetHome3D.PlanScale` | `PlanController.setScale` (à chaque zoom) |
+| `com.eteks.sweethome3d.SweetHome3D.PlanScale` | `PlanController.setScale` (on every zoom) |
 | `…SweetHome3D.PlanViewportX/Y`, `…FurnitureViewportY`, `…MainPaneDividerLocation`, `…CatalogPaneDividerLocation`, `…PlanPaneDividerLocation` | `swing/HomePane` |
-| `<classe vue 3D>.detachedView`, `.detachedViewX/Y/Width/Height`, `.detachedViewDividerLocation` | `swing/HomePane` |
+| `<3D view class>.detachedView`, `.detachedViewX/Y/Width/Height`, `.detachedViewDividerLocation` | `swing/HomePane` |
 | `…SweetHome3D.FrameX/Y/Width/Height/Maximized`, `…ScreenWidth/Height` | `HomeFramePane` |
 | `…SweetHome3D.ExpandedGroups`, `…SweetHome3D.ColumnWidths` | `swing/FurnitureTable` |
-| `com.eteks.sweethome3d.swing.PhotoPanel.PhotoDialogX/Y/Width/Height`, `…PhotosPanel.PhotoDialogX/Y`, `…VideoPanel.VideoDialogX/Y/Width/Height` | panneaux photo/vidéo |
+| `com.eteks.sweethome3d.swing.PhotoPanel.PhotoDialogX/Y/Width/Height`, `…PhotosPanel.PhotoDialogX/Y`, `…VideoPanel.VideoDialogX/Y/Width/Height` | photo/video panels |
 
-Déduit : filtrer par préfixe `com.eteks.sweethome3d.` (plus les suffixes `.detachedView*`) suffit pour les clés de SH3D. Les clés posées par d'autres plugins sont de nature inconnue.
+Deduced: filtering by the `com.eteks.sweethome3d.` prefix (plus the `.detachedView*` suffixes) is enough for SH3D's keys. Keys set by other plugins are of unknown nature.
 
-## 17. Relations entre objets
+## 17. Relations between objects
 
-| Relation | Stockée ? | Où | Notes |
+| Relation | Stored? | Where | Notes |
 |---|---|---|---|
-| objet → niveau | oui | `level` de Wall, Room, Polyline, DimensionLine, Label, meubles | imposée par `Home.add*` = `selectedLevel` ; `null` sans niveau ; les enfants d'un groupe ont le niveau du groupe |
-| mur ↔ mur | oui, deux pointeurs indépendants | `Wall.wallAtStart/wallAtEnd` | XML : `wallAtStart`/`wallAtEnd` = id ; la réciprocité dépend du contrôleur |
-| groupe → enfants | oui | `HomeFurnitureGroup.furniture` (liste ordonnée, imbriquable) | événements de collection avec index -1 et sans le groupe (`sh3d-plugin-api.md`) |
-| porte/fenêtre → mur | **non** | — | découpe calculée au rendu (`j3d/Wall3D`, intersection des formes) ; `boundToWall` n'est qu'un indicateur |
-| pièce → murs | **non** | — | points copiés à la création (`PlanController.computeRoomPointsAt`) |
-| cote → objet coté | **non** | — | coordonnées seulement |
-| impression → niveaux | oui | `HomePrint.printedLevels` | XML `printedLevel level=id` |
-| home → niveau sélectionné, caméra active | oui | `Home.selectedLevel`, `Home.camera` | vue |
-| lumière → matériaux | par nom | `HomeLight.lightSourceMaterialNames` | noms internes au modèle 3D |
-| mur → motif | par nom | `Wall.pattern` | catalogue des préférences locales |
-| tout → `Content` | oui | textures, modèles, icônes, images de fond, propriétés `Content` | partagé ; URL locales |
+| object → level | yes | `level` of Wall, Room, Polyline, DimensionLine, Label, furniture | imposed by `Home.add*` = `selectedLevel`; `null` without levels; a group's children have the group's level |
+| wall ↔ wall | yes, two independent pointers | `Wall.wallAtStart/wallAtEnd` | XML: `wallAtStart`/`wallAtEnd` = id; reciprocity depends on the controller |
+| group → children | yes | `HomeFurnitureGroup.furniture` (ordered list, nestable) | collection events with index -1 and without the group (`sh3d-plugin-api.md`) |
+| door/window → wall | **no** | — | cut-out computed at render time (`j3d/Wall3D`, intersection of shapes); `boundToWall` is only a flag |
+| room → walls | **no** | — | points copied at creation (`PlanController.computeRoomPointsAt`) |
+| dimension line → measured object | **no** | — | coordinates only |
+| print → levels | yes | `HomePrint.printedLevels` | XML `printedLevel level=id` |
+| home → selected level, active camera | yes | `Home.selectedLevel`, `Home.camera` | view |
+| light → materials | by name | `HomeLight.lightSourceMaterialNames` | names internal to the 3D model |
+| wall → pattern | by name | `Wall.pattern` | catalogue of the local preferences |
+| everything → `Content` | yes | textures, models, icons, background images, `Content` properties | shared; local URLs |
 
-## 18. Dérivés à ne pas synchroniser comme source
+## 18. Derived values not to be synchronised as a source
 
-- **Formes et métriques** : `getPoints()` de tous les objets, aires, longueurs, `isAtLevel`, `getGroundElevation` et les caches `*Cache`.
-- **Ordre de `Home.levels`** : dérivé de `elevation` puis `elevationIndex`.
-- **`Level.visible`** et `Level.isViewableAndVisible()`.
-- **Géométrie et propriétés d'un groupe** (x, y, width, depth, height, elevation, resizable, …). Seuls le nom, l'angle et les propriétés non géométriques du groupe sont propres au groupe (déduit).
-- **`widthInPlan/depthInPlan/heightInPlan`** : recalculés localement, mais avec un repli proportionnel si le modèle 3D n'est pas chargé (`PlanController`). Les synchroniser depuis l'hôte, en ignorant la cascade locale, évite des divergences (déduit).
-- **`ObserverCamera.fixedSize`, `planScale` et ses dimensions**.
-- **`modelSize`** (taille du `Content`) et **`modelCenteredAtOrigin`** (fixé au chargement).
+- **Shapes and metrics**: `getPoints()` of all objects, areas, lengths, `isAtLevel`, `getGroundElevation` and the `*Cache` caches.
+- **Order of `Home.levels`**: derived from `elevation` then `elevationIndex`.
+- **`Level.visible`** and `Level.isViewableAndVisible()`.
+- **A group's geometry and properties** (x, y, width, depth, height, elevation, resizable, …). Only the name, angle and non-geometric properties of the group belong to the group itself (deduced).
+- **`widthInPlan/depthInPlan/heightInPlan`**: recomputed locally, but with a proportional fallback if the 3D model is not loaded (`PlanController`). Synchronising them from the host, while ignoring the local cascade, avoids divergences (deduced).
+- **`ObserverCamera.fixedSize`, `planScale` and its dimensions**.
+- **`modelSize`** (size of the `Content`) and **`modelCenteredAtOrigin`** (set on load).
 - **`Home.version`, `name`, `modified`, `recovered`, `repaired`, `furnitureAdditionalProperties`, `visualProperties`**.
 
-## 19. Changements non notifiés et détection
+## 19. Unnotified changes and detection
 
-| Changement | Détection possible (déduit) |
+| Change | Possible detection (deduced) |
 |---|---|
-| `HomeDoorOrWindow.boundToWall` remis à false par `setX/Y/Angle/Depth` | relire `isBoundToWall()` à chaque événement `X`/`Y`/`ANGLE`/`DEPTH` de la porte |
-| `modelTransformations` (événement `MODEL_MATERIALS`) | sur `MODEL_MATERIALS`, comparer `getModelTransformations()` et `getModelMaterials()` au dernier état connu |
-| `Polyline.setVisibleIn3D(false)` remet l'élévation à `null` | sur `VISIBLE_IN_3D`, relire `getElevation()` |
-| `Home.deleteLevel` réécrit `print` | sur `DELETE` d'un niveau, relire `home.getPrint()` |
-| `setModelSize`, `setModelCenteredAtOrigin`, `setFittingArea`, `setVersion`, `setVisualProperty` | pas d'appelant en édition (chargement seulement), sauf `setVersion` à l'enregistrement : ignorer |
-| propriétés du home au nom inconnu | comparer `getPropertyNames()`/`getProperty()` à chaque `UndoableEditEvent`, à chaque événement du home, ou par sondage périodique sur l'EDT |
-| retri silencieux de `Home.levels` | recalculable : ne pas synchroniser l'ordre |
-| modifications par `getPropertyNames().remove(...)` ou mutation d'un tableau partagé (`Transformation`, `HomePrint.printedLevels`) | aucune détection fiable hors comparaison périodique ; usage non standard |
+| `HomeDoorOrWindow.boundToWall` reset to false by `setX/Y/Angle/Depth` | reread `isBoundToWall()` on every `X`/`Y`/`ANGLE`/`DEPTH` event of the door |
+| `modelTransformations` (`MODEL_MATERIALS` event) | on `MODEL_MATERIALS`, compare `getModelTransformations()` and `getModelMaterials()` with the last known state |
+| `Polyline.setVisibleIn3D(false)` resets the elevation to `null` | on `VISIBLE_IN_3D`, reread `getElevation()` |
+| `Home.deleteLevel` rewrites `print` | on a level's `DELETE`, reread `home.getPrint()` |
+| `setModelSize`, `setModelCenteredAtOrigin`, `setFittingArea`, `setVersion`, `setVisualProperty` | no caller during editing (load only), except `setVersion` on save: ignore |
+| home properties with an unknown name | compare `getPropertyNames()`/`getProperty()` on every `UndoableEditEvent`, on every home event, or by periodic polling on the EDT |
+| silent re-sort of `Home.levels` | recomputable: do not synchronise the order |
+| modifications through `getPropertyNames().remove(...)` or mutation of a shared array (`Transformation`, `HomePrint.printedLevels`) | no reliable detection apart from periodic comparison; non-standard usage |
 
-## 20. État de vue par participant
+## 20. Per-participant view state
 
-À ne pas synchroniser (déduit, sauf mention) :
-- **Sélection** : `selectedItems`, `allLevelsSelection`.
-- **Niveau sélectionné** : `selectedLevel`. Il est persisté, mais c'est un état de navigation ; il conditionne `Home.add*`.
-- **Caméras** : `camera` (top ou visiteur), position de `topCamera` et `observerCamera`, `ObserverCamera.planScale`. Les caméras mémorisées et le chemin vidéo, eux, sont du document.
-- **Visibilité 3D** : `HomeEnvironment.allLevelsVisible`, `Level.visible`.
-- **Tableau de meubles** : `furnitureSortedProperty`, `furnitureDescendingSorted`, `furnitureVisibleProperties`.
-- **Propriétés du home** : clés de vue listées au §16.
-- **`PlanController`** : `MODE`, `SCALE` (zoom), `MODIFICATION_STATE`.
-- **`UserPreferences`** (hors `.sh3d`) : unité, magnétisme, grille, règles, police par défaut, valeurs par défaut des nouveaux murs et pièces (épaisseur, hauteur, motif, couleur de sol), `AERIAL_VIEW_CENTERED_ON_SELECTION_ENABLED` (qui déplace la caméra top selon la sélection), `EDITING_IN_3D_VIEW_ENABLED`, et ainsi de suite. Ces valeurs sont recopiées dans l'objet à sa création (`PlanController.createWall` et `createRoom`), puis font partie de son état.
+Not to be synchronised (deduced, unless stated):
+- **Selection**: `selectedItems`, `allLevelsSelection`.
+- **Selected level**: `selectedLevel`. It is persisted, but it is navigation state; it conditions `Home.add*`.
+- **Cameras**: `camera` (top or visitor), position of `topCamera` and `observerCamera`, `ObserverCamera.planScale`. Stored cameras and the video path, on the other hand, are document.
+- **3D visibility**: `HomeEnvironment.allLevelsVisible`, `Level.visible`.
+- **Furniture table**: `furnitureSortedProperty`, `furnitureDescendingSorted`, `furnitureVisibleProperties`.
+- **Home properties**: view keys listed in §16.
+- **`PlanController`**: `MODE`, `SCALE` (zoom), `MODIFICATION_STATE`.
+- **`UserPreferences`** (outside the `.sh3d`): unit, magnetism, grid, rulers, default font, defaults for new walls and rooms (thickness, height, pattern, floor colour), `AERIAL_VIEW_CENTERED_ON_SELECTION_ENABLED` (which moves the top camera according to the selection), `EDITING_IN_3D_VIEW_ENABLED`, and so on. These values are copied into the object at its creation (`PlanController.createWall` and `createRoom`), then become part of its state.
 
-À décider : `basePlanLocked`, `Level.viewable`, `observerCameraElevationAdjusted`, réglages photo/vidéo, `time`/`lens` des caméras. SH3D les persiste et en marque certains comme modifiant le document.
+To be decided: `basePlanLocked`, `Level.viewable`, `observerCameraElevationAdjusted`, photo/video settings, cameras' `time`/`lens`. SH3D persists them and marks some of them as modifying the document.
 
-## 21. Objets créés par les contrôleurs
+## 21. Objects created by the controllers
 
-- **Tracé** : `WallDrawingState`, `RoomDrawingState`, `PolylineDrawingState` et `DimensionLineDrawingState` (`PlanController`) appellent `createWall`/`createRoom`/`createPolyline`/`createDimensionLine`. Ces méthodes **ajoutent l'objet au home** dès le premier segment, le modifient à chaque mouvement de souris et le suppriment sur Escape, ou à la validation si une pièce a moins de 3 points. L'edit n'est posté qu'à la fin.
-- **Propriétés posées après l'`ADD`** : jonctions des murs dans `createWall`, `ceilingVisible` dans `createAndSelectRoom`.
-- **Glisser-déposer depuis le catalogue** (`DragAndDropState`) : simple retour visuel (`setDraggedItemsFeedback`), sans mutation du modèle.
-- **Glisser-dupliquer** : ajoute des copies pendant le geste (`sh3d-plugin-api.md`).
-- **Mutations hors gestes** : les caméras mémorisées sont créées par `HomeController3D.storeCamera` (via `duplicate()`), les caméras du chemin vidéo par `VideoPanel.recordCameraLocation`. Aucun undo dans les deux cas. Les états de visibilité des niveaux et du visiteur relèvent des cascades du §11.
+- **Drawing**: `WallDrawingState`, `RoomDrawingState`, `PolylineDrawingState` and `DimensionLineDrawingState` (`PlanController`) call `createWall`/`createRoom`/`createPolyline`/`createDimensionLine`. These methods **add the object to the home** from the first segment, modify it on every mouse move and delete it on Escape, or on validation if a room has fewer than 3 points. The edit is posted only at the end.
+- **Properties set after the `ADD`**: wall joins in `createWall`, `ceilingVisible` in `createAndSelectRoom`.
+- **Drag and drop from the catalogue** (`DragAndDropState`): visual feedback only (`setDraggedItemsFeedback`), without model mutation.
+- **Drag-duplicate**: adds copies during the gesture (`sh3d-plugin-api.md`).
+- **Mutations outside gestures**: stored cameras are created by `HomeController3D.storeCamera` (via `duplicate()`), video path cameras by `VideoPanel.recordCameraLocation`. No undo in either case. The visibility states of levels and of the visitor belong to the cascades of §11.
 
 ---
 
-## Inconnues
+## Unknowns
 
-- **Dialogues de modification** (`HomeFurnitureController`, `WallController`, `RoomController`…) : l'ordre exact des setters n'a pas été audité. Par exemple, le dialogue de meuble restaure `boundToWall` après avoir déplacé la porte. D'éventuels états intermédiaires visibles par les écouteurs restent possibles.
-- **`*_IN_PLAN` après une opération distante** : on n'a pas vérifié si le calcul par `getView().getPieceOfFurnitureSizeInPlan` est synchrone dans tous les cas (modèle 3D pas encore chargé, `ModelManager`), ni si deux machines obtiennent des valeurs identiques au flottant près.
-- **Rejouer la géométrie d'un groupe** : l'idempotence de « enfants puis groupe » est déduite de la lecture (no-op si la valeur est égale). Elle n'est pas testée, notamment pour `setWidth/Depth/Height`, dont les enfants n'émettent pas `*_IN_PLAN` directement.
-- **Ordre des collections dont les événements n'ont pas d'index** (`walls`, `dimensionLines`, `labels`, `polylines` ; `addPolyline(p, index)` insère pourtant à un index) : non vérifié si l'ordre a un effet visible (superposition dans le plan).
-- **`PatternsCatalog`** : non vérifié s'il peut différer d'une installation à l'autre (motif introuvable → ignoré par `HomeXMLHandler`).
-- **Propriétés personnalisées posées par d'autres plugins** : leur nature (document ou vue) est inconnue par construction.
-- **`HomeTexture.fittingArea`** : aucun appelant de `setFittingArea` dans SH3D 7.6.1. On ne sait pas si SH3D JS ou Online s'en servent.
-- **Classes du package `io`** (`HomeXMLHandler`, `DefaultHomeInputStream`) : seuls les points cités ont été lus. D'autres corrections silencieuses au chargement sont possibles.
+- **Modification dialogs** (`HomeFurnitureController`, `WallController`, `RoomController`…): the exact order of setters has not been audited. For example, the furniture dialog restores `boundToWall` after moving the door. Intermediate states visible to listeners remain possible.
+- **`*_IN_PLAN` after a remote operation**: not checked whether the computation by `getView().getPieceOfFurnitureSizeInPlan` is synchronous in all cases (3D model not yet loaded, `ModelManager`), nor whether two machines obtain identical values down to the float.
+- **Replaying a group's geometry**: the idempotence of "children then group" is deduced from reading (no-op if the value is equal). It is not tested, notably for `setWidth/Depth/Height`, whose children do not fire `*_IN_PLAN` directly.
+- **Order of collections whose events have no index** (`walls`, `dimensionLines`, `labels`, `polylines`; `addPolyline(p, index)` does insert at an index): not checked whether the order has a visible effect (stacking in the plan).
+- **`PatternsCatalog`**: not checked whether it can differ from one installation to another (pattern not found → ignored by `HomeXMLHandler`).
+- **Custom properties set by other plugins**: their nature (document or view) is unknown by construction.
+- **`HomeTexture.fittingArea`**: no caller of `setFittingArea` in SH3D 7.6.1. Unknown whether SH3D JS or Online use it.
+- **`io` package classes** (`HomeXMLHandler`, `DefaultHomeInputStream`): only the points cited have been read. Other silent corrections on load are possible.

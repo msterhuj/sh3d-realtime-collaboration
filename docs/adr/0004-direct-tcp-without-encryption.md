@@ -1,13 +1,13 @@
-# TCP direct, sans chiffrement, mot de passe par défi-réponse
+# Direct TCP, no encryption, challenge-response password
 
-Les invités se connectent à l'hôte en TCP direct, avec des trames préfixées par leur longueur. Le contenu de la maison circule en clair : le réseau local est de confiance, et pour un accès distant le VPN maillé des participants (Tailscale) chiffre déjà. Le mot de passe optionnel ne circule jamais : l'hôte envoie un nonce, l'invité répond par HMAC-SHA256(mot de passe, nonce).
+Guests connect to the host over direct TCP, with length-prefixed frames. The home's content travels in clear text: the local network is trusted, and for remote access the participants' mesh VPN (Tailscale) already encrypts. The optional password never travels: the host sends a nonce, the guest answers with HMAC-SHA256(password, nonce).
 
 ## Considered Options
 
-- WebSocket : écarté. Java 8 n'en a pas dans sa bibliothèque standard (il n'arrive qu'en Java 11), donc il faudrait une dépendance. Son seul apport ici serait le découpage en messages et le ping, une centaine de lignes. Il ajouterait en plus une requête HTTP à analyser avant l'authentification. Il ne vaut que pour un client navigateur ou un proxy HTTP, hors du périmètre de la v1.
-- TLS : écarté. Java 8 n'a pas d'API publique pour générer un certificat auto-signé, et sa pile TLS ne gère pas les clés partagées (PSK) dérivées d'un mot de passe.
+- WebSocket: rejected. Java 8 has none in its standard library (it only arrives in Java 11), so it would need a dependency. Its only contribution here would be message framing and ping, about a hundred lines. It would also add an HTTP request to parse before authentication. It is only worth it for a browser client or an HTTP proxy, outside the v1 scope.
+- TLS: rejected. Java 8 has no public API to generate a self-signed certificate, and its TLS stack does not support pre-shared keys (PSK) derived from a password.
 
 ## Consequences
 
-- Sur un réseau local non fiable, une personne qui écoute le trafic voit la maison.
-- Le serveur v2 visé (plusieurs maisons, travail à distance) devra rouvrir la question du transport et du chiffrement.
+- On an untrusted local network, someone listening to the traffic sees the home.
+- The targeted v2 server (several homes, remote work) will have to reopen the question of transport and encryption.
