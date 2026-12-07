@@ -66,7 +66,6 @@ public final class Host {
   private static final long BYE_FLUSH_MS = 2_000;
   private static final SecureRandom RANDOM = new SecureRandom();
 
-  /** The host's participant id. */
   public static final int ID = HOST_ID;
   /** Display names longer are cut. */
   static final int MAX_NAME = 100;

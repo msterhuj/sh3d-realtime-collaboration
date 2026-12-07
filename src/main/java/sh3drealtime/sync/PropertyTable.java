@@ -808,7 +808,6 @@ final class PropertyTable {
         return readString(in);
       }
     },
-    /** Nullable. */
     NULLABLE_FLOAT {
       @Override
       void write(DataOutputStream out, Object value) throws IOException {
@@ -823,7 +822,6 @@ final class PropertyTable {
         return in.readBoolean() ? (Object) in.readFloat() : null;
       }
     },
-    /** Nullable. */
     NULLABLE_INT {
       @Override
       void write(DataOutputStream out, Object value) throws IOException {
@@ -838,7 +836,6 @@ final class PropertyTable {
         return in.readBoolean() ? (Object) in.readInt() : null;
       }
     },
-    /** Nullable. */
     NULLABLE_LONG {
       @Override
       void write(DataOutputStream out, Object value) throws IOException {

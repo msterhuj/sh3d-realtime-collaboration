@@ -19,5 +19,5 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
-      # ActionRewiringTest opens a real Sweet Home 3D window.
+      # Tests open real Sweet Home 3D windows.
       - run: xvfb-run ./gradlew build
