@@ -70,3 +70,15 @@ _Avoid_ : dialogue, popup, formulaire
 **Annulation** :
 Le Ctrl+Z d'un participant. Il ne défait que ses propres modifications que personne n'a réécrites depuis.
 _Avoid_ : undo, retour arrière
+
+**Exclusion** :
+La fin, décidée par l'hôte, de la session d'un invité ; l'invité garde sa fenêtre et sa copie locale, et peut refaire « Rejoindre ».
+_Avoid_ : ban, kick, expulsion
+
+**Barre de session** :
+La bande en bas d'une fenêtre en session qui montre le rôle du participant, l'état de connexion et la copie locale.
+_Avoid_ : barre d'état, status bar
+
+**Journal de session** :
+La suite horodatée des événements d'une session (arrivées, départs, coupures, refus, écritures de la copie locale), montrée au participant et conservée après la session.
+_Avoid_ : log, console, historique
