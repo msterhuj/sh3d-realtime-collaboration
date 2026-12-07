@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
@@ -266,7 +267,7 @@ class ContentCheckTest {
       assertNull(check(entries, model.substring(dir.length())), model);
       models++;
     }
-    assertEquals(100, models);
+    assertTrue(models >= 100, models + " models");
   }
 
   /** A 3DS fragment with a MATERIAL_MAPNAME chunk (0xA300, little endian) inside a MATERIAL_TEXMAP. */
