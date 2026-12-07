@@ -1453,7 +1453,7 @@ public final class SyncedHome {
       }
     } else if (op instanceof Update) {
       Update update = (Update) op;
-      addLevels(names, update.kind.groups.get(update.group), update.values);
+      addLevels(names, update.writtenGroup(), update.values);
       if (isMove(op)) {
         addContainer(names, update.values);
       }
@@ -1472,7 +1472,7 @@ public final class SyncedHome {
       }
     } else if (op instanceof Update) {
       Update update = (Update) op;
-      addReferences(ids, update.kind.groups.get(update.group).properties, update.values);
+      addReferences(ids, update.writtenGroup().properties, update.values);
     }
     return ids;
   }

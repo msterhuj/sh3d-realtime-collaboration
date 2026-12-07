@@ -61,7 +61,7 @@ public final class Codec {
       out.writeByte(update.kind.ordinal());
       out.writeUTF(op.id);
       out.writeByte(update.group);
-      writeValues(out, update.kind.groups.get(update.group).properties, update.values);
+      writeValues(out, update.writtenGroup().properties, update.values);
     } else if (op instanceof CustomProperty) {
       CustomProperty property = (CustomProperty) op;
       out.writeByte(CUSTOM_PROPERTY);
