@@ -115,13 +115,13 @@ public final class Host {
   private volatile boolean closed;
 
   private Host(Home home, UserPreferences preferences, Executor edt, ServerSocket server, Version version,
-      String name, String password, Listener listener) {
+      String name, String password, boolean checksOwn, Listener listener) {
     this.name = cut(name);
     this.version = version;
     this.password = password;
     this.home = home;
     this.synced = new SyncedHome(home, preferences, listener);
-    this.contents = new Contents(preferences, edt, new Contents.Events() {
+    this.contents = new Contents(preferences, edt, checksOwn, new Contents.Events() {
       @Override
       public void settled() {
         contentSettled();
@@ -153,12 +153,18 @@ public final class Host {
   /**
    * Opens {@code home}, checked by an {@link Opening}, to the network on {@code port} (0 for any free port), for
    * guests of the same {@code version} who know {@code password}, empty for none. The host takes part as
-   * {@code name}. Call on the EDT.
+   * {@code name}, on every interface. Call on the EDT.
    */
-  public static Host open(Home home, UserPreferences preferences, Executor edt, InetAddress bindAddress, int port,
-      Version version, String name, String password, Listener listener) throws IOException {
+  public static Host open(Home home, UserPreferences preferences, Executor edt, int port, Version version, String name,
+      String password, Listener listener) throws IOException {
+    return open(home, preferences, edt, null, port, version, name, password, true, listener);
+  }
+
+  /** {@code bindAddress}: null for every interface. */
+  static Host open(Home home, UserPreferences preferences, Executor edt, InetAddress bindAddress, int port,
+      Version version, String name, String password, boolean checksOwn, Listener listener) throws IOException {
     return new Host(home, preferences, edt, new ServerSocket(port, 50, bindAddress), version, name, password,
-        listener);
+        checksOwn, listener);
   }
 
   public int port() {
@@ -240,10 +246,6 @@ public final class Host {
 
   Contents.Budget budget() {
     return contents.budget;
-  }
-
-  void checksOwn(boolean checks) {
-    contents.checksOwn = checks;
   }
 
   String fingerprint() {

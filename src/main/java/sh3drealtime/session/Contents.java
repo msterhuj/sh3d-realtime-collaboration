@@ -114,11 +114,12 @@ final class Contents {
   private final Set<String> checking = new HashSet<>();
   private final List<String> requests = new ArrayList<>();
   /** False only to stand for a participant modified not to check what it sends. */
-  boolean checksOwn = true;
+  private final boolean checksOwn;
 
-  Contents(UserPreferences preferences, Executor edt, Events events) {
+  Contents(UserPreferences preferences, Executor edt, boolean checksOwn, Events events) {
     this.preferences = preferences;
     this.edt = edt;
+    this.checksOwn = checksOwn;
     this.events = events;
   }
 

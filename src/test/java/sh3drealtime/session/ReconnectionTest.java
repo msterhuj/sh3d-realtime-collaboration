@@ -268,9 +268,8 @@ class ReconnectionTest {
 
   @Test
   void reconnectionGivesUpAtTheEndOfItsWindow() throws Exception {
-    long window = Guest.reconnectWindowMs;
-    Guest.reconnectWindowMs = 3_000;
-    try (SessionHarness session = SessionHarness.start(0, host -> {})) {
+    long window = 3_000;
+    try (SessionHarness session = SessionHarness.start(0, host -> {}, guest -> guest.reconnectWindowMs = window)) {
       SessionHarness.Participant guest = session.joinThroughLink();
       session.awaitCalm();
 
@@ -279,12 +278,10 @@ class ReconnectionTest {
 
       assertEquals(Arrays.asList("joined", "reconnecting LOST", "closed GAVE_UP"), guest.awaitEvents(3));
       long elapsedMs = (System.nanoTime() - start) / 1_000_000;
-      assertTrue(elapsedMs < Guest.reconnectWindowMs + 1_000, elapsedMs + " ms");
+      assertTrue(elapsedMs < window + 1_000, elapsedMs + " ms");
       guest.link.up();
       Thread.sleep(3_000);
       assertEquals(3, guest.awaitEvents(3).size(), "no attempt after giving up");
-    } finally {
-      Guest.reconnectWindowMs = window;
     }
   }
 

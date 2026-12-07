@@ -22,11 +22,13 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import sh3drealtime.content.ContentCheck;
 
 class ContentFilteringTest {
   private static final int GROUND_COLOR = 0xA0A0A0;
+  private static final Consumer<SessionHarness.Participant> NOT_CHECKING = guest -> guest.checksOwnContents = false;
 
   @Test
   void aGuestWithdrawsItsOwnFaultyAdditionAndSendsNothing() throws Exception {
@@ -73,9 +75,8 @@ class ContentFilteringTest {
   @Test
   void theHostRefusesTheCreationOfAGuestThatDoesNotCheck() throws Exception {
     Content faulty = faulty("sofa.obj");
-    try (SessionHarness session = withChair(2)) {
+    try (SessionHarness session = withChair(2, NOT_CHECKING)) {
       SessionHarness.Participant guest = session.guest(1);
-      session.stopCheckingOwnContents(guest);
       String id = add(guest, guest.importedPiece(faulty, null));
 
       assertEquals(Arrays.asList("joined", "withdrawn DOCTYPE Imported"), guest.awaitEvents(2));
@@ -91,9 +92,8 @@ class ContentFilteringTest {
   void theHostRefusesAGuestChangingATextureToAFaultyOne() throws Exception {
     Content image = image("grass.png");
     Content faulty = faulty("grass.png");
-    try (SessionHarness session = withGround(2, image)) {
+    try (SessionHarness session = SessionHarness.start(2, ground(image), NOT_CHECKING)) {
       SessionHarness.Participant guest = session.guest(1);
-      session.stopCheckingOwnContents(guest);
       guest.edit(home -> home.getEnvironment().setGroundTexture(texture(faulty)));
 
       assertEquals(Arrays.asList("joined", "withdrawn DOCTYPE HomeEnvironment"), guest.awaitEvents(2));
@@ -148,9 +148,8 @@ class ContentFilteringTest {
       names.add("part" + i + ".obj");
     }
     Content tooManyEntries = ContentTransferTest.zip(names);
-    try (SessionHarness session = withChair(1)) {
+    try (SessionHarness session = withChair(1, NOT_CHECKING)) {
       SessionHarness.Participant guest = session.guest(1);
-      session.stopCheckingOwnContents(guest);
       String refused = add(guest, guest.importedPiece(tooManyEntries, null));
 
       assertEquals(Arrays.asList("joined", "withdrawn ENTREES Imported"), guest.awaitEvents(2));
@@ -162,11 +161,10 @@ class ContentFilteringTest {
 
   @Test
   void aGuestLeavesOnContentsFromAHostThatDoesNotCheckBeyondTheBudgetOfTheSharedHome() throws Exception {
-    try (SessionHarness session = withChair(1)) {
+    try (SessionHarness session = SessionHarness.start(1, host -> host.checksOwnContents = false)) {
       SessionHarness.Participant guest = session.guest(1);
       session.limitBudget(guest, Long.MAX_VALUE, 1);
       SessionHarness.Participant host = session.host();
-      session.stopCheckingOwnContents(host);
       add(host, host.importedPiece(ContentTransferTest.multiPartModel(1 << 10), null));
       add(host, host.importedPiece(ContentTransferTest.multiPartModel(2 << 10), null));
 
@@ -250,9 +248,8 @@ class ContentFilteringTest {
   @Test
   void aCheckLongerThanTheSilenceLimitKeepsTheLinkAlive() throws Exception {
     Content model = ContentTransferTest.multiPartModel(1 << 10);
-    try (SessionHarness session = withChair(2)) {
+    try (SessionHarness session = withChair(2, NOT_CHECKING)) {
       SessionHarness.Participant guest = session.guest(1);
-      session.stopCheckingOwnContents(guest);
       CountDownLatch release = blockChecks();
       String id;
       try {
@@ -421,14 +418,23 @@ class ContentFilteringTest {
   }
 
   private static SessionHarness withChair(int guests) throws Exception {
-    return SessionHarness.start(guests, host -> host.home.addPieceOfFurniture(host.newPiece(CHAIR)));
+    return withChair(guests, guest -> {});
+  }
+
+  private static SessionHarness withChair(int guests, Consumer<SessionHarness.Participant> guestSetup)
+      throws Exception {
+    return SessionHarness.start(guests, host -> host.home.addPieceOfFurniture(host.newPiece(CHAIR)), guestSetup);
   }
 
   private static SessionHarness withGround(int guests, Content image) throws Exception {
-    return SessionHarness.start(guests, host -> {
+    return SessionHarness.start(guests, ground(image));
+  }
+
+  private static Consumer<SessionHarness.Participant> ground(Content image) {
+    return host -> {
       host.home.getEnvironment().setGroundColor(GROUND_COLOR);
       host.home.getEnvironment().setGroundTexture(texture(image));
-    });
+    };
   }
 
   private static String add(SessionHarness.Participant participant, HomePieceOfFurniture piece) throws Exception {

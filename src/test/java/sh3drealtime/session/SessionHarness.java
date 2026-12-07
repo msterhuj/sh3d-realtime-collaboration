@@ -64,14 +64,17 @@ final class SessionHarness implements AutoCloseable {
   private final String password;
   /** Null for every interface. */
   private final InetAddress bindAddress;
+  private final Consumer<Participant> guestSetup;
   private final Participant host;
   private Host hostSession;
   private final List<Participant> guests = new ArrayList<>();
   private final List<Link> links = new ArrayList<>();
 
-  private SessionHarness(Consumer<Participant> hostSetup, String password, InetAddress bindAddress) throws Exception {
+  private SessionHarness(Consumer<Participant> hostSetup, Consumer<Participant> guestSetup, String password,
+      InetAddress bindAddress) throws Exception {
     this.password = password;
     this.bindAddress = bindAddress;
+    this.guestSetup = guestSetup;
     catalogFolder = Files.createTempDirectory("sh3drealtime-catalog");
     Files.write(catalogFolder.resolve("chair.obj"), "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n".getBytes(StandardCharsets.US_ASCII));
     host = new Participant("host");
@@ -83,7 +86,7 @@ final class SessionHarness implements AutoCloseable {
     return host.call(home -> {
       try {
         return Host.open(home, host.preferences, host.executor, bindAddress, port, VERSION,
-            HOST_NAME, password, new Host.Listener() {
+            HOST_NAME, password, host.checksOwnContents, new Host.Listener() {
               @Override
               public void remoteApplied() {
                 host.remoteApplications++;
@@ -137,7 +140,13 @@ final class SessionHarness implements AutoCloseable {
 
   /** Opens the host's home, built by {@code hostSetup} on the host's executor, then joins {@code guestCount} guests. */
   static SessionHarness start(int guestCount, Consumer<Participant> hostSetup) throws Exception {
-    SessionHarness harness = new SessionHarness(hostSetup, "", InetAddress.getLoopbackAddress());
+    return start(guestCount, hostSetup, guest -> {});
+  }
+
+  /** Like {@link #start(int, Consumer)}, every guest set up by {@code guestSetup} before it joins. */
+  static SessionHarness start(int guestCount, Consumer<Participant> hostSetup, Consumer<Participant> guestSetup)
+      throws Exception {
+    SessionHarness harness = new SessionHarness(hostSetup, guestSetup, "", InetAddress.getLoopbackAddress());
     for (int i = 0; i < guestCount; i++) {
       harness.join();
     }
@@ -173,12 +182,12 @@ final class SessionHarness implements AutoCloseable {
 
   /** Opens an empty home protected by {@code password}, without guests. */
   static SessionHarness withPassword(String password) throws Exception {
-    return new SessionHarness(host -> {}, password, InetAddress.getLoopbackAddress());
+    return new SessionHarness(host -> {}, guest -> {}, password, InetAddress.getLoopbackAddress());
   }
 
   /** Opens an empty home on every interface, so that guests can come from IPv4 and IPv6 loopback addresses. */
   static SessionHarness onEveryInterface() throws Exception {
-    return new SessionHarness(host -> {}, "", null);
+    return new SessionHarness(host -> {}, guest -> {}, "", null);
   }
 
   Participant join() throws Exception {
@@ -219,10 +228,11 @@ final class SessionHarness implements AutoCloseable {
    */
   private Participant join(Version version, String password, int port, String name) throws Exception {
     Participant guest = new Participant(name);
+    guestSetup.accept(guest);
     Guest session;
     try {
       session = Guest.join(guest.preferences, guest.executor, InetAddress.getLoopbackAddress(), port, version,
-          guest.name, password);
+          guest.name, password, guest.checksOwnContents, guest.reconnectWindowMs);
     } catch (Guest.Refused e) {
       guest.edit(home -> guest.events.add(e.hostVersion == null ? "wrong password" : "refused " + e.hostVersion));
       return guest;
@@ -337,17 +347,6 @@ final class SessionHarness implements AutoCloseable {
     });
   }
 
-  /** Makes {@code participant} send its contents unchecked, like a modified plug-in. */
-  void stopCheckingOwnContents(Participant participant) throws Exception {
-    participant.edit(home -> {
-      if (participant == host) {
-        hostSession.checksOwn(false);
-      } else {
-        participant.guestSession.checksOwn(false);
-      }
-    });
-  }
-
   /** Number of batches the host has ordered so far. */
   long hostSeq() throws Exception {
     return host.call(home -> hostSession.seq());
@@ -432,6 +431,10 @@ final class SessionHarness implements AutoCloseable {
     final String name;
     /** A guest's is replaced by one with the host's wall height once welcomed. */
     Home home = new Home();
+    /** False to send contents unchecked, like a modified plug-in; read when the session starts. */
+    boolean checksOwnContents = true;
+    /** Read when a guest joins. */
+    long reconnectWindowMs = Guest.RECONNECT_WINDOW_MS;
     final UserPreferences preferences;
     final ExecutorService executor;
     /** Arrival, reconnection and end notifications of a guest, and own changes withdrawn, in order; on its executor. */

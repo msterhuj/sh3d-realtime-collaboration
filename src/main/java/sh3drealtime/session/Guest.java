@@ -60,8 +60,8 @@ public final class Guest {
   /** Delay before the second reconnection attempt, doubled for each next one up to {@link #MAX_RETRY_MS}. */
   static final long FIRST_RETRY_MS = 2_000;
   static final long MAX_RETRY_MS = 10_000;
-  /** Reconnection gives up past this long; not final for tests. */
-  static volatile long reconnectWindowMs = 120_000;
+  /** Reconnection gives up past this long. */
+  static final long RECONNECT_WINDOW_MS = 120_000;
   private static final Logger LOGGER = Logger.getLogger(Guest.class.getName());
 
   /** The host refused this guest's arrival: a wrong password, or another version. */
@@ -99,7 +99,7 @@ public final class Guest {
     void departed(int id, String name, Bye reason);
     /**
      * The link was lost after the arrival ({@link Bye#LOST}, {@link Bye#SLOW}) or the home diverged from the host's
-     * ({@link Bye#DIVERGED}): reconnection attempts start now, for {@link #reconnectWindowMs} at most, while the home
+     * ({@link Bye#DIVERGED}): reconnection attempts start now, for {@link #RECONNECT_WINDOW_MS} at most, while the home
      * stays editable. Then comes {@link #reconnected} or {@link #closed}.
      */
     void reconnecting(Bye cause);
@@ -115,6 +115,7 @@ public final class Guest {
   }
 
   private final UserPreferences preferences;
+  private final long reconnectWindowMs;
   private final Contents contents;
   private final Executor edt;
   private final Ticker ticker;
@@ -163,9 +164,10 @@ public final class Guest {
   private boolean closed;
 
   private Guest(UserPreferences preferences, Executor edt, InetAddress address, int port, Version version,
-      String displayName, String password) {
+      String displayName, String password, boolean checksOwn, long reconnectWindowMs) {
     this.preferences = preferences;
-    this.contents = new Contents(preferences, edt, new Contents.Events() {
+    this.reconnectWindowMs = reconnectWindowMs;
+    this.contents = new Contents(preferences, edt, checksOwn, new Contents.Events() {
       @Override
       public void settled() {
         contentReceived();
@@ -195,6 +197,11 @@ public final class Guest {
    */
   public static Guest join(UserPreferences preferences, Executor edt, InetAddress host, int port, Version version,
       String displayName, String password) throws IOException {
+    return join(preferences, edt, host, port, version, displayName, password, true, RECONNECT_WINDOW_MS);
+  }
+
+  static Guest join(UserPreferences preferences, Executor edt, InetAddress host, int port, Version version,
+      String displayName, String password, boolean checksOwn, long reconnectWindowMs) throws IOException {
     long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(JOIN_TIMEOUT_MS);
     Socket socket = connect(host, port);
     Connection connection;
@@ -204,7 +211,8 @@ public final class Guest {
       socket.close();
       throw e;
     }
-    Guest guest = new Guest(preferences, edt, host, port, version, displayName, password);
+    Guest guest = new Guest(preferences, edt, host, port, version, displayName, password, checksOwn,
+        reconnectWindowMs);
     guest.handshake(connection);
     try {
       if (!guest.welcome.await(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)) {
@@ -297,10 +305,6 @@ public final class Guest {
 
   List<String> requests() {
     return contents.requests();
-  }
-
-  void checksOwn(boolean checks) {
-    contents.checksOwn = checks;
   }
 
   boolean isSettled() {
