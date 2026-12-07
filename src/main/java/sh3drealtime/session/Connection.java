@@ -8,6 +8,7 @@ import java.io.DataOutputStream;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.InetAddress;
 import java.net.Socket;
 import java.util.Queue;
 import java.util.concurrent.BlockingQueue;
@@ -96,6 +97,10 @@ final class Connection {
     writer = new Thread(this::write, name + "-writer");
     reader.setDaemon(true);
     writer.setDaemon(true);
+  }
+
+  InetAddress address() {
+    return socket.getInetAddress();
   }
 
   void start(Handler handler) {

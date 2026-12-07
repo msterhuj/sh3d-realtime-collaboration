@@ -58,8 +58,9 @@ import sh3drealtime.sync.UndoOutcome;
 public final class Host {
   /** Bound of the frames accepted before authentication: HELLO and AUTH. */
   static final int HANDSHAKE_FRAME = 4 << 10;
-  /** Handshakes in progress beyond which new connections are closed at once. */
-  private static final int MAX_HANDSHAKES = 8;
+  /** Handshakes in progress, from one address and in all, beyond which new connections are closed at once. */
+  private static final int MAX_HANDSHAKES_PER_ADDRESS = 2;
+  private static final int MAX_HANDSHAKES = 64;
   private static final long WRONG_PASSWORD_DELAY_MS = 1_000;
   /** How long closing waits for the BYE to every guest to be flushed: the JVM may exit right after. */
   private static final long BYE_FLUSH_MS = 2_000;
@@ -257,7 +258,9 @@ public final class Host {
     while (!server.isClosed()) {
       try {
         Socket socket = server.accept();
-        if (closed || handshaking.size() >= MAX_HANDSHAKES) {
+        InetAddress from = socket.getInetAddress();
+        if (closed || handshaking.size() >= MAX_HANDSHAKES || handshaking.stream()
+            .filter(guest -> guest.connection.address().equals(from)).count() >= MAX_HANDSHAKES_PER_ADDRESS) {
           socket.close();
           continue;
         }
