@@ -101,6 +101,15 @@ Contenu fautif à importer : un fichier `.obj` qui commence par `<!DOCTYPE x>` (
 - [ ] Chez l'hôte, « Exclure » est grisé tant qu'aucun invité n'est sélectionné, absent chez l'invité. Exclure Bob demande confirmation ; « Oui » : chez Bob, un dialogue dit que l'hôte l'a exclu et donne le chemin de sa copie locale, sa fenêtre reste ouverte comme maison ordinaire, sans reconnexion ; chez l'hôte et les autres invités, « Bob a été exclu » au journal.
 - [ ] Bob peut refaire « Rejoindre » après son exclusion.
 
+### Fenêtres de modification
+
+Pour chaque fenêtre (meuble, mur, pièce, polyligne, cote, texte, niveau, boussole, vue 3D) : l'ouvrir chez l'un, changer chez l'autre un champ que la fenêtre montre (position, couleur, hauteur…), puis changer un autre champ dans la fenêtre et valider.
+
+- [ ] Les deux changements restent, chez les deux participants ; le journal de celui qui avait la fenêtre ouverte dit qu'un autre a modifié l'objet (sauf pour la vue 3D, qui ne porte pas sur la sélection).
+- [ ] Une porte reliée à un mur, déplacée le long du mur par l'autre pendant que sa fenêtre est ouverte : après OK, elle reste à la nouvelle position et reliée au mur.
+- [ ] Supprimer chez l'autre l'objet dont la fenêtre est ouverte, puis valider : rien ne réapparaît, aucun autre objet ne change, et le journal porte un avertissement après la fermeture. Pour la fenêtre de niveau (double-clic sur l'onglet), supprimer ce niveau : l'onglet voisin ne prend pas les valeurs saisies.
+- [ ] Annuler une fenêtre de modification pendant laquelle l'autre a modifié l'objet : rien ne part.
+
 ### Signalements
 
 _À compléter._

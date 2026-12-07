@@ -68,7 +68,7 @@ public final class Host {
   static final int MAX_NAME = 100;
 
   /** Called on the executor standing in for the EDT. */
-  public interface Listener {
+  public interface Listener extends SyncedHome.ModalWindows {
     /** Operations of a guest changed the home. */
     void remoteApplied();
 
@@ -110,7 +110,7 @@ public final class Host {
     this.version = version;
     this.password = password;
     this.home = home;
-    this.synced = new SyncedHome(home, preferences);
+    this.synced = new SyncedHome(home, preferences, listener);
     this.contents = new Contents(preferences, edt, new Contents.Budget(), new Contents.Events() {
       @Override
       public void settled() {

@@ -9,6 +9,7 @@ import com.eteks.sweethome3d.model.HomeFurnitureGroup;
 import com.eteks.sweethome3d.model.HomeObject;
 import com.eteks.sweethome3d.model.HomePieceOfFurniture;
 import com.eteks.sweethome3d.model.Level;
+import com.eteks.sweethome3d.model.Selectable;
 import com.eteks.sweethome3d.model.UserPreferences;
 import java.beans.PropertyChangeListener;
 import java.io.DataOutputStream;
@@ -71,8 +72,23 @@ public final class SyncedHome {
   /** The index of {@link PropertyTable#CONTAINER} in the groups of furniture. */
   private static final int CONTAINER_GROUP = 0;
 
+  /**
+   * The modal windows of the participant's window (ADR 0008): sensed at each collection and before applying remote
+   * values, and told what others did under them. Called on the executor standing in for the EDT.
+   */
+  public interface ModalWindows {
+    boolean modalWindowShown();
+
+    /** Another participant changed {@code object}, selected, while a modal window was shown; once per window. */
+    void editedUnderModalWindow(Object object);
+
+    /** Another participant deleted {@code object}, selected while a modal window was shown; told once it closed. */
+    void deletedUnderModalWindow(Object object);
+  }
+
   private final Home home;
   private final UserPreferences preferences;
+  private final ModalWindows windows;
   private final Map<String, Entry> entries = new HashMap<>();
   private final Set<String> touched = new LinkedHashSet<>();
   private final Map<String, HomeObject> added = new LinkedHashMap<>();
@@ -98,13 +114,26 @@ public final class SyncedHome {
   private boolean applying;
   /** The level the user looks at, restored after each application. */
   private Level selectedLevel;
+  /** Sensed when an application starts, and the selection then. */
+  private boolean windowShown;
+  private List<Selectable> selection = Collections.emptyList();
+  /**
+   * Under a modal window and until the first collection after it: per entry and group, the known value before the
+   * first remote value applied, null for a group none touched.
+   */
+  private final Map<Entry, Object[][]> opening = new HashMap<>();
+  /** The selected level was deleted under a modal window, whose writes to levels are then stale. */
+  private boolean selectedLevelDeleted;
+  /** Selected objects deleted under a modal window, told once it closed. */
+  private final List<Object> deletedUnderWindow = new ArrayList<>();
   private final PropertyChangeListener listener =
       event -> (applying ? touchedWhileApplying : touched).add(((HomeObject) event.getSource()).getId());
   private final CollectionListener<HomeObject> collectionListener = this::collectionChanged;
 
-  public SyncedHome(Home home, UserPreferences preferences) {
+  public SyncedHome(Home home, UserPreferences preferences, ModalWindows windows) {
     this.home = home;
     this.preferences = preferences;
+    this.windows = windows;
     for (Kind kind : Kind.values()) {
       if (kind.fixed) {
         fixedEntries.add(track(kind.name(), kind.fixed(home), kind, new Object[0]));
@@ -149,6 +178,7 @@ public final class SyncedHome {
    * held, until a later collection takes it.
    */
   public List<Op> collect(Predicate<Op> ready) {
+    boolean windowClosed = !windows.modalWindowShown();
     List<Op> ops = new ArrayList<>();
     for (String id : removed) {
       Entry entry = entries.get(id);
@@ -223,16 +253,39 @@ public final class SyncedHome {
     for (Entry entry : fixedEntries) {
       compare(entry, ops, ready);
     }
+    if (windowClosed) {
+      opening.clear();
+      selectedLevelDeleted = false;
+      for (Object object : deletedUnderWindow) {
+        windows.deletedUnderModalWindow(object);
+      }
+      deletedUnderWindow.clear();
+    }
     return ops;
   }
 
-  /** Adds to {@code ops} what differs from the known copy and may go, taken in the known copy; holds the rest. */
+  /**
+   * Adds to {@code ops} what differs from the known copy and may go, taken in the known copy; holds the rest. A pair
+   * a modal window wrote back to its opening value gets its known value back, unsent, with what SH3D reset meanwhile.
+   */
   private void compare(Entry entry, List<Op> ops, Predicate<Op> ready) {
     Arrays.fill(entry.held, false);
     entry.heldCustom.clear();
     heldEntries.remove(entry.id);
+    List<Op> changes = new ArrayList<>();
+    boolean stale = false;
     for (Op op : entry.diff()) {
-      if (ready.test(op) && !namesHeld(op)) {
+      if (isStale(entry, op)) {
+        entry.restore(op, home, preferences);
+        stale = true;
+      } else {
+        changes.add(op);
+      }
+    }
+    for (Op op : changes) {
+      if (stale && op instanceof Update && entry.kind.groups.get(((Update) op).group).resetByOthers) {
+        entry.restore(op, home, preferences);
+      } else if (ready.test(op) && !namesHeld(op)) {
         ops.add(op);
         entry.take(op);
       } else {
@@ -240,6 +293,41 @@ public final class SyncedHome {
         heldEntries.add(entry.id);
       }
     }
+  }
+
+  /** True if a modal window wrote this local change back to the value it read when opening (ADR 0008). */
+  private boolean isStale(Entry entry, Op op) {
+    if (!(op instanceof Update)) {
+      return false;
+    }
+    if (selectedLevelDeleted && entry.kind == Kind.LEVEL) {
+      return true;
+    }
+    Object[][] known = opening.get(entry);
+    int group = ((Update) op).group;
+    return known != null && known[group] != null && Arrays.deepEquals(known[group], ((Update) op).values);
+  }
+
+  /** Under a modal window, keeps the known value of a pair a remote value is about to replace, the first time. */
+  private void remember(Entry entry, int group) {
+    if (!windowShown) {
+      return;
+    }
+    Object[][] known = opening.get(entry);
+    if (known == null) {
+      known = new Object[entry.groups.length][];
+      opening.put(entry, known);
+      if (isSelected(entry.object)) {
+        windows.editedUnderModalWindow(entry.object);
+      }
+    }
+    if (known[group] == null) {
+      known[group] = entry.groups[group];
+    }
+  }
+
+  private boolean isSelected(Object object) {
+    return object == selectedLevel || selection.contains(object);
   }
 
   /** True if {@code op} names an object whose creation is held. */
@@ -922,6 +1010,8 @@ public final class SyncedHome {
   private void startApplying() {
     applying = true;
     selectedLevel = home.getSelectedLevel();
+    windowShown = windows.modalWindowShown();
+    selection = windowShown ? new ArrayList<>(home.getSelectedItems()) : Collections.<Selectable>emptyList();
   }
 
   /**
@@ -932,10 +1022,14 @@ public final class SyncedHome {
   private void finishApplying() {
     if (home.getLevels().contains(selectedLevel)) {
       home.setSelectedLevel(selectedLevel);
+    } else if (windowShown && selectedLevel != null) {
+      selectedLevelDeleted = true;
     }
-    selectedLevel = null;
     applying = false;
     refreshStructure();
+    selectedLevel = null;
+    windowShown = false;
+    selection = Collections.emptyList();
     for (String id : withGroups(touchedWhileApplying)) {
       Entry entry = entries.get(id);
       if (entry != null) {
@@ -1061,6 +1155,7 @@ public final class SyncedHome {
       Group group = entry.kind.groups.get(update.group);
       try {
         Object[] values = group.resolve(home, preferences, update.values);
+        remember(entry, update.group);
         if (entry.holds(op)) {
           entry.take(op);
         } else {
@@ -1417,6 +1512,9 @@ public final class SyncedHome {
   }
 
   private void untrack(Entry entry) {
+    if (windowShown && isSelected(entry.object)) {
+      deletedUnderWindow.add(entry.object);
+    }
     entries.remove(entry.id);
     heldEntries.remove(entry.id);
     if (!entry.kind.fixed) {

@@ -9,6 +9,7 @@ import com.eteks.sweethome3d.plugin.PluginAction;
 import com.eteks.sweethome3d.viewcontroller.HomeView.ActionType;
 import java.awt.BorderLayout;
 import java.awt.Container;
+import java.awt.Dialog;
 import java.awt.EventQueue;
 import java.awt.Window;
 import java.beans.PropertyChangeListener;
@@ -157,6 +158,21 @@ public class RealtimePlugin extends Plugin {
           public void contentsRefused(List<RefusedContent> refused) {
             showRefusals(refused);
           }
+
+          @Override
+          public boolean modalWindowShown() {
+            return RealtimePlugin.modalWindowShown();
+          }
+
+          @Override
+          public void editedUnderModalWindow(Object object) {
+            log(SessionLog.Severity.INFO, dialogs.text("editedUnderWindow", dialogs.objectName(object)));
+          }
+
+          @Override
+          public void deletedUnderModalWindow(Object object) {
+            log(SessionLog.Severity.WARNING, dialogs.text("deletedUnderWindow", dialogs.objectName(object)));
+          }
         });
     String home = getHome().getName() == null ? dialogs.text("sharedHome")
         : new File(getHome().getName()).getName().replaceFirst("(?i)\\.sh3d$", "");
@@ -302,6 +318,16 @@ public class RealtimePlugin extends Plugin {
     }
   }
 
+  /** True while a modal window is shown: an edit window of SH3D, or any other (ADR 0008). */
+  static boolean modalWindowShown() {
+    for (Window window : Window.getWindows()) {
+      if (window instanceof Dialog && ((Dialog) window).isModal() && window.isShowing()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private Version version() {
     return new Version(getVersion(), Home.CURRENT_VERSION);
   }
@@ -401,6 +427,21 @@ public class RealtimePlugin extends Plugin {
       @Override
       public void contentsRefused(List<RefusedContent> refused) {
         showRefusals(refused);
+      }
+
+      @Override
+      public boolean modalWindowShown() {
+        return RealtimePlugin.modalWindowShown();
+      }
+
+      @Override
+      public void editedUnderModalWindow(Object object) {
+        log(SessionLog.Severity.INFO, dialogs.text("editedUnderWindow", dialogs.objectName(object)));
+      }
+
+      @Override
+      public void deletedUnderModalWindow(Object object) {
+        log(SessionLog.Severity.WARNING, dialogs.text("deletedUnderWindow", dialogs.objectName(object)));
       }
     };
     Thread connect = new Thread(() -> {

@@ -239,6 +239,39 @@ class SessionWindowsTest {
     assertStaysModifiedThroughUndoAndRedo(guestHome);
   }
 
+  /** As an edit window: shown modal, then on OK hidden and writing back what it read at its opening (ADR 0008). */
+  @Test
+  void aModalWindowWritingBackItsOpeningValuesKeepsWhatAnotherChangedMeanwhile() throws Exception {
+    Home[] homes = hostAndGuest();
+    Home hostHome = homes[0];
+    Home guestHome = homes[1];
+    float opening = onEdt(() -> piece(guestHome).getX());
+    JDialog window = onEdt(() -> {
+      guestHome.setSelectedItems(Collections.singletonList(piece(guestHome)));
+      JDialog dialog = new JDialog(frame(guestHome), true);
+      SwingUtilities.invokeLater(() -> dialog.setVisible(true));
+      return dialog;
+    });
+    await(window::isShowing);
+    onEdt(() -> {
+      piece(hostHome).setX(opening + 100);
+      return null;
+    });
+    await(() -> piece(guestHome).getX() == opening + 100);
+    onEdt(() -> {
+      window.dispose();
+      piece(guestHome).setX(opening);
+      piece(guestHome).setName("Bob's chair");
+      return null;
+    });
+    await(() -> "Bob's chair".equals(piece(hostHome).getName()));
+
+    assertEquals(opening + 100, onEdt(() -> piece(hostHome).getX()));
+    assertEquals(opening + 100, onEdt(() -> piece(guestHome).getX()));
+    String log = onEdt(() -> bar(guestHome).window.log.text());
+    assertTrue(log.contains("Another participant changed"), log);
+  }
+
   @Test
   void anOperationReceivedDuringASaveLeavesTheHomeModified() throws Exception {
     Home[] homes = hostAndGuest();

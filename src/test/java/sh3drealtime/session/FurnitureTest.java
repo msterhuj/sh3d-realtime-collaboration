@@ -230,7 +230,7 @@ class FurnitureTest {
     };
   }
 
-  private static void addBoundDoor(SessionHarness.Participant host) {
+  static void addBoundDoor(SessionHarness.Participant host) {
     HomeDoorOrWindow door = (HomeDoorOrWindow) newPieces(host).get(1);
     host.home.addPieceOfFurniture(door);
     door.setBoundToWall(true);

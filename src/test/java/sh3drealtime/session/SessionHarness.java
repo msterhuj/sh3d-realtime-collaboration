@@ -6,7 +6,9 @@ import com.eteks.sweethome3d.model.Content;
 import com.eteks.sweethome3d.model.FurnitureCatalog;
 import com.eteks.sweethome3d.model.FurnitureCategory;
 import com.eteks.sweethome3d.model.Home;
+import com.eteks.sweethome3d.model.HomeObject;
 import com.eteks.sweethome3d.model.HomePieceOfFurniture;
+import com.eteks.sweethome3d.model.LengthUnit;
 import com.eteks.sweethome3d.model.Library;
 import com.eteks.sweethome3d.model.PatternsCatalog;
 import com.eteks.sweethome3d.model.TexturesCatalog;
@@ -86,6 +88,21 @@ final class SessionHarness implements AutoCloseable {
               @Override
               public void contentsRefused(List<RefusedContent> refused) {
                 host.withdrawn(refused);
+              }
+
+              @Override
+              public boolean modalWindowShown() {
+                return host.modal;
+              }
+
+              @Override
+              public void editedUnderModalWindow(Object object) {
+                host.underModalWindow("edited", object);
+              }
+
+              @Override
+              public void deletedUnderModalWindow(Object object) {
+                host.underModalWindow("deleted", object);
               }
             });
       } catch (IOException e) {
@@ -204,6 +221,21 @@ final class SessionHarness implements AutoCloseable {
               @Override
               public void contentsRefused(List<RefusedContent> refused) {
                 guest.withdrawn(refused);
+              }
+
+              @Override
+              public boolean modalWindowShown() {
+                return guest.modal;
+              }
+
+              @Override
+              public void editedUnderModalWindow(Object object) {
+                guest.underModalWindow("edited", object);
+              }
+
+              @Override
+              public void deletedUnderModalWindow(Object object) {
+                guest.underModalWindow("deleted", object);
               }
             });
       } catch (IOException e) {
@@ -354,6 +386,10 @@ final class SessionHarness implements AutoCloseable {
     String hostFileName;
     /** The link a guest joined through, if any. */
     Link link;
+    /** Whether a modal window is shown, as the plug-in senses it; touched on its executor only. */
+    boolean modal;
+    /** What happened under a modal window, as {@code edited <id>} or {@code deleted <id>}; on its executor only. */
+    final List<String> windowEvents = new ArrayList<>();
     private Guest guestSession;
 
     private Participant(String name) {
@@ -373,6 +409,11 @@ final class SessionHarness implements AutoCloseable {
             + (refusal.object instanceof HomePieceOfFurniture ? ((HomePieceOfFurniture) refusal.object).getName()
                 : refusal.object.getClass().getSimpleName()));
       }
+    }
+
+    private void underModalWindow(String what, Object object) {
+      windowEvents.add(what + " " + (object instanceof HomeObject ? ((HomeObject) object).getId()
+          : object.getClass().getSimpleName()));
     }
 
     /** Waits until this guest has had {@code count} notifications, and returns them all. */
@@ -619,6 +660,7 @@ final class SessionHarness implements AutoCloseable {
       }
       setFurnitureCatalog(catalog);
       setTexturesCatalog(new TexturesCatalog());
+      setUnit(LengthUnit.CENTIMETER);
     }
 
     @Override
