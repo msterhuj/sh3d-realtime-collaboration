@@ -6,12 +6,19 @@
 
 **Status:** ready-for-agent
 
-- [ ] Menu « Session » avant Aide : « Ouvrir au réseau… » / « Fermer au réseau » (une action dont le libellé change), « Rejoindre… », « Quitter la session » (invité seulement) ; rien dans la barre d'outils
-- [ ] Dialogue d'ouverture : nom affiché, port (7654 par défaut, mémorisé) ; un port occupé ramène au dialogue
-- [ ] Après l'ouverture, un dialogue liste les IPv4 non locales en `IP:port` avec « Copier », celle de Tailscale (100.64/10) étiquetée, et un avertissement sur le pare-feu
-- [ ] Dialogue « Rejoindre » : nom affiché, `IP:port` (5 dernières adresses, 7654 si le port manque) ; connexion abandonnée au bout de 10 s
-- [ ] « Rejoindre » ouvre une nouvelle fenêtre (`HomeController.newHome()`) avec un dialogue de progression et « Annuler » ; une arrivée annulée ou coupée ferme la fenêtre avec un message
-- [ ] Exécuteur EDT réel ; une session par fenêtre ; « Ouvrir au réseau » inactif dans une fenêtre déjà en session
-- [ ] Nom affiché prérempli du dernier nom, sinon `user.name` ; préférences du plugin (nom, port, adresses), jamais le mot de passe
-- [ ] `ResourceBundle` français et anglais selon `UserPreferences.getLanguage()`, anglais par défaut
+- [x] Menu « Session » avant Aide : « Ouvrir au réseau… » / « Fermer au réseau » (une action dont le libellé change), « Rejoindre… », « Quitter la session » (invité seulement) ; rien dans la barre d'outils
+- [x] Dialogue d'ouverture : nom affiché, port (7654 par défaut, mémorisé) ; un port occupé ramène au dialogue
+- [x] Après l'ouverture, un dialogue liste les IPv4 non locales en `IP:port` avec « Copier », celle de Tailscale (100.64/10) étiquetée, et un avertissement sur le pare-feu
+- [x] Dialogue « Rejoindre » : nom affiché, `IP:port` (5 dernières adresses, 7654 si le port manque) ; connexion abandonnée au bout de 10 s
+- [x] « Rejoindre » ouvre une nouvelle fenêtre (`HomeController.newHome()`) avec un dialogue de progression et « Annuler » ; une arrivée annulée ou coupée ferme la fenêtre avec un message
+- [x] Exécuteur EDT réel ; une session par fenêtre ; « Ouvrir au réseau » inactif dans une fenêtre déjà en session
+- [x] Nom affiché prérempli du dernier nom, sinon `user.name` ; préférences du plugin (nom, port, adresses), jamais le mot de passe
+- [x] `ResourceBundle` français et anglais selon `UserPreferences.getLanguage()`, anglais par défaut
 - [ ] Démo manuelle sur deux instances lancées par la tâche Gradle, y compris rejoindre sa propre maison sur 127.0.0.1
+
+## Comments
+
+- Démo manuelle non faite : `runTwoInstances` lance bien les deux instances avec le plugin chargé (journaux sans erreur), mais ouvrir, rejoindre et déplacer à la main reste à un humain (`docs/checklist-manuelle.md`, sections « Menu « Session » » et « Dialogues »). Le même parcours est automatisé entre deux vraies fenêtres SH3D d'une même JVM (`SessionWindowsTest`).
+- Le nom affiché de l'hôte est mémorisé mais pas encore transmis : le protocole ne le porte pas avant le ticket 05 (`WELCOME`) et la barre du ticket 20.
+- « Quitter la session » et « Fermer au réseau » agissent sans confirmation ni copie locale (tickets 18 et 20). Une coupure après l'arrivée rend la fenêtre ordinaire avec un message simple, en attendant la reconnexion (ticket 19) et le dialogue de fin subie (ticket 20).
+- Hôte injoignable : message avec l'adresse et quoi vérifier, puis dialogue « Rejoindre » rouvert prérempli, déjà fait ici (case d'interface du ticket 05, pour la partie « hôte injoignable »).

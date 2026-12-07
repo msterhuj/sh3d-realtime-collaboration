@@ -3,6 +3,7 @@ package sh3drealtime;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
+import com.eteks.sweethome3d.io.DefaultUserPreferences;
 import com.eteks.sweethome3d.model.Home;
 import com.eteks.sweethome3d.model.HomeApplication;
 import com.eteks.sweethome3d.model.HomeRecorder;
@@ -23,7 +24,8 @@ class RealtimePluginTest {
     Home home = new Home();
     application.addHome(home);
 
-    List<Plugin> plugins = loadSh3p().getPlugins(application, home, null, new UndoableEditSupport());
+    List<Plugin> plugins = loadSh3p().getPlugins(application, home, new DefaultUserPreferences(),
+        new UndoableEditSupport());
 
     assertEquals(1, plugins.size(), "plugin rejected by PluginManager, see stderr");
     Plugin plugin = plugins.get(0);
