@@ -22,16 +22,12 @@ import com.eteks.sweethome3d.model.HomeTexture;
 import com.eteks.sweethome3d.model.Level;
 import com.eteks.sweethome3d.model.ObserverCamera;
 import com.eteks.sweethome3d.tools.URLContent;
-import java.io.IOException;
 import java.io.InputStream;
-import java.io.UncheckedIOException;
 import java.nio.file.Files;
-import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
-import java.util.Random;
 import java.util.concurrent.CountDownLatch;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
@@ -39,8 +35,8 @@ import org.junit.jupiter.api.Test;
 class HomeAndLevelsTest {
   /** Long enough for a participant's next flush to reach a held executor's queue. */
   private static final long QUEUED_MS = 150;
-  private static final Content IMAGE = file("plan", 1);
-  private static final Content TEXTURE = file("grass", 2);
+  private static final Content IMAGE = SessionHarness.randomContent("plan", 1);
+  private static final Content TEXTURE = SessionHarness.randomContent("grass", 2);
 
   @Test
   void everySettingReachesAGuestWhoJoins() throws Exception {
@@ -65,7 +61,7 @@ class HomeAndLevelsTest {
 
   @Test
   void aBackgroundImageReachesAGuestThatCannotReadTheSendersFile() throws Exception {
-    Content image = file("background", 3);
+    Content image = SessionHarness.randomContent("background", 3);
     byte[] bytes = Files.readAllBytes(Paths.get(((URLContent) image).getURL().toURI()));
     try (SessionHarness session = SessionHarness.start(1,
         host -> host.home.setBackgroundImage(new BackgroundImage(image, 300, 0, 0, 300, 0, 0, 0)))) {
@@ -379,19 +375,6 @@ class HomeAndLevelsTest {
 
   private static List<String> names(List<Camera> cameras) {
     return cameras.stream().map(Camera::getName).collect(Collectors.toList());
-  }
-
-  /** A content made of random bytes in a temporary file. */
-  private static Content file(String prefix, int seed) {
-    try {
-      Path file = Files.createTempFile(prefix, ".png");
-      byte[] bytes = new byte[500];
-      new Random(seed).nextBytes(bytes);
-      Files.write(file, bytes);
-      return new URLContent(file.toUri().toURL());
-    } catch (IOException e) {
-      throw new UncheckedIOException(e);
-    }
   }
 
   private static byte[] digest(Content content) {

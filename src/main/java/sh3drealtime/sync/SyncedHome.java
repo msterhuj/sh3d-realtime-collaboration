@@ -20,6 +20,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -78,7 +79,7 @@ public final class SyncedHome {
     for (Kind kind : Kind.values()) {
       if (kind.fixed) {
         fixedEntries.add(track(kind.name(), kind.fixed(home), kind, new Object[0]));
-      } else {
+      } else if (kind.collection == kind) {
         unlisteners.add(kind.listen(home, collectionListener));
       }
     }
@@ -86,10 +87,11 @@ public final class SyncedHome {
 
   /** Starts tracking the objects already in the home. */
   public void trackHome() {
-    for (Kind kind : Kind.values()) {
-      if (!kind.fixed) {
-        for (Object object : kind.objects(home)) {
+    for (Kind collection : Kind.values()) {
+      if (!collection.fixed && collection.collection == collection) {
+        for (Object object : collection.objects(home)) {
           HomeObject homeObject = (HomeObject) object;
+          Kind kind = Kind.of(homeObject);
           track(homeObject.getId(), homeObject, kind, kind.readCreation(homeObject));
         }
       }
@@ -134,7 +136,7 @@ public final class SyncedHome {
           removeSilently((HomeObject) known.object, known.kind);
         }
         Entry entry = track(id, object, kind, kind.readCreation(object));
-        ops.addAll(entry.state(kind.objects(home).indexOf(object)));
+        ops.addAll(entry.state(kind.collection.objects(home).indexOf(object)));
       }
     }
     removed.clear();
@@ -197,8 +199,9 @@ public final class SyncedHome {
    * creates an object the run already names, or names an object or a level the run deletes.
    *
    * <p>A run applies outside any undoable edit: creations, then groups, then deletions, levels before other objects.
-   * What pending local writes contradict is skipped; a deletion always applies unless a local creation of the object
-   * is pending. The authoritative state of each operation that cannot apply goes to its batch's refusals: the whole
+   * The groups of an object are written in table order, whichever batch they come from, and a group SH3D resets
+   * silently is written again last. What pending local writes contradict is skipped; a deletion always applies unless
+   * a local creation of the object is pending. The authoritative state of each operation that cannot apply goes to its batch's refusals: the whole
    * object for an id already in use, of another kind, or a group naming an unknown level; its absence for an unknown
    * id or a creation naming an unknown level. Local changes must be collected first.
    *
@@ -289,15 +292,34 @@ public final class SyncedHome {
           }
         }
       }
+      Map<String, List<Op>> writes = new LinkedHashMap<>();
+      Map<Op, Integer> batchOf = new IdentityHashMap<>();
       for (int b = 0; b < batches.size(); b++) {
         for (Op op : batches.get(b)) {
           if (lastWrites.get(pair(op)) == op) {
-            Entry entry = entries.get(op.id);
-            if (write(entry, op, 0)) {
-              applied.get(b).add(op);
-            } else {
-              refusals.get(b).addAll(state(entry));
-            }
+            writes.computeIfAbsent(op.id, id -> new ArrayList<>()).add(op);
+            batchOf.put(op, b);
+          }
+        }
+      }
+      for (List<Op> ops : writes.values()) {
+        ops.sort(Comparator.comparingInt(op -> op instanceof Update ? ((Update) op).group : Integer.MAX_VALUE));
+        Entry entry = entries.get(ops.get(0).id);
+        Set<Integer> written = new HashSet<>();
+        for (Op op : ops) {
+          if (op instanceof Update && entry.pending[((Update) op).group] == 0) {
+            written.add(((Update) op).group);
+          }
+          int b = batchOf.get(op);
+          if (write(entry, op, 0)) {
+            applied.get(b).add(op);
+          } else {
+            refusals.get(b).addAll(state(entry));
+          }
+        }
+        for (int g = 0; !written.isEmpty() && g < entry.groups.length; g++) {
+          if (entry.kind.groups.get(g).resetByOthers && !written.contains(g)) {
+            write(entry, new Update(entry.kind, entry.id, g, entry.groups[g]), Long.MAX_VALUE);
           }
         }
       }
@@ -485,7 +507,7 @@ public final class SyncedHome {
       ops.addAll(entry.customOps());
     }
     for (Kind kind : Kind.values()) {
-      if (!kind.fixed) {
+      if (!kind.fixed && kind.collection == kind) {
         List<?> objects = kind.objects(home);
         for (int i = 0; i < objects.size(); i++) {
           ops.addAll(entries.get(((HomeObject) objects.get(i)).getId()).state(i));
@@ -648,7 +670,7 @@ public final class SyncedHome {
   }
 
   private List<Op> state(Entry entry) {
-    return entry.state(entry.kind.objects(home).indexOf(entry.object));
+    return entry.state(entry.kind.collection.objects(home).indexOf(entry.object));
   }
 
   /** Adds the object, then writes its groups: adding gives it the selected level, its level group then fixes it. */
@@ -657,9 +679,9 @@ public final class SyncedHome {
     for (int g = 0; g < values.length; g++) {
       values[g] = creation.kind.groups.get(g).resolve(home, preferences, creation.groups[g]);
     }
-    HomeObject object = creation.kind.create(creation.id, creation.creation, preferences);
-    int size = creation.kind.objects(home).size();
-    creation.kind.add(home, object, Math.max(0, Math.min(creation.index, size)));
+    HomeObject object = creation.kind.create(creation.id, creation.creation, values, preferences);
+    Kind collection = creation.kind.collection;
+    collection.add(home, object, Math.max(0, Math.min(creation.index, collection.objects(home).size())));
     for (int g = 0; g < values.length; g++) {
       creation.kind.groups.get(g).write(object, values[g]);
     }
@@ -707,7 +729,7 @@ public final class SyncedHome {
     boolean wasApplying = applying;
     applying = true;
     try {
-      kind.remove(home, object);
+      kind.collection.remove(home, object);
     } finally {
       applying = wasApplying;
     }
