@@ -229,10 +229,12 @@ public final class Guest {
     while (!closed && !waiting.isEmpty() && contents.resolve(host, waiting.peek().ops)) {
       Received received = waiting.remove();
       if (received.tag == STATE) {
+        // The state always carries the home's settings: only a difference changes the home.
+        String before = synced.fingerprint();
         synced.apply(Collections.singletonList(received.ops), new ArrayList<>());
         lastSeq = received.seq;
         joined = true;
-        if (!received.ops.isEmpty()) {
+        if (!synced.fingerprint().equals(before)) {
           listener.remoteApplied();
         }
         listener.joined(hostFileName);

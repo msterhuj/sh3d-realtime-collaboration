@@ -22,6 +22,8 @@ public abstract class Op {
         collect(((Creation) op).groups, contents);
       } else if (op instanceof Update) {
         collect(((Update) op).values, contents);
+      } else if (op instanceof CustomProperty) {
+        collect(new Object[] {((CustomProperty) op).value}, contents);
       }
     }
     return contents;
@@ -63,6 +65,19 @@ public abstract class Op {
       this.kind = kind;
       this.group = group;
       this.values = values;
+    }
+  }
+
+  /** A custom property of an object or of the home: one key is one group. */
+  static final class CustomProperty extends Op {
+    final String key;
+    /** A String, a {@link SharedContent}, or null when the property is removed. */
+    final Object value;
+
+    CustomProperty(String id, String key, Object value) {
+      super(id);
+      this.key = key;
+      this.value = value;
     }
   }
 
