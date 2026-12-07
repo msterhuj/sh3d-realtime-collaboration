@@ -1,5 +1,3 @@
-import java.util.Properties
-
 plugins {
     java
 }
@@ -38,9 +36,11 @@ tasks.compileJava {
     options.release = 8
 }
 
-version = Properties().apply {
-    file("src/main/resources/ApplicationPlugin.properties").inputStream().use { load(it) }
-}.getProperty("version")
+tasks.processResources {
+    val version = project.version.toString()
+    inputs.property("version", version)
+    filesMatching("ApplicationPlugin.properties") { expand("version" to version) }
+}
 
 tasks.jar {
     archiveBaseName = "RealTimeCollaboration"

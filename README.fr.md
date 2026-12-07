@@ -81,10 +81,10 @@ Ne pas dépasser la mémoire physique de la machine. Ces réglages viennent de l
 
 ## Développement
 
-- `./gradlew build` compile, teste et produit `build/libs/RealTimeCollaboration-<version>.sh3p`. Certains tests ouvrent une fenêtre Sweet Home 3D : il faut un écran (`xvfb-run` sous Linux sans écran), sinon ils sont ignorés.
+- `./gradlew build` compile, teste et produit `build/libs/RealTimeCollaboration-0.0.0-dev.sh3p` (`-Pversion=<version>` pour fixer la version). Chaque run de CI joint le `.sh3p` construit à son run, comme artefact. Certains tests ouvrent une fenêtre Sweet Home 3D : il faut un écran (`xvfb-run` sous Linux sans écran), sinon ils sont ignorés.
 - `./gradlew test -Psh3dJars=<dossier>` lance les tests contre tous les jars d'un Sweet Home 3D installé (`Contents/app` de l'application sous macOS), utile pour les versions dont aucun jar n'est publié.
 - `./gradlew runTwoInstances` lance deux Sweet Home 3D isolés avec le plugin ; `-Psh3d=<exécutable>` pour un Sweet Home 3D installé.
-- Publier une release : pousser un tag `v<version>`, où `<version>` est celle de `src/main/resources/ApplicationPlugin.properties`.
+- Les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/). [Release Drafter](https://github.com/release-drafter/release-drafter) tient à jour un brouillon de release avec le changelog des pull requests fusionnées et calcule la version suivante d'après leurs labels : `major`, `feature` (mineure), tout le reste en patch ; les branches `feat/`, `fix/` et `chore/` reçoivent automatiquement `feature`, `fix` et `chore`, et `skip-changelog` exclut une pull request. Publier le brouillon construit le plugin avec sa version et joint le `.sh3p` à la release. Pour forcer une version : **Actions > Release Drafter > Run workflow** avec la version.
 - [Checklist manuelle de l'interface](docs/manual-checklist.md) (en anglais), à passer avant une release.
 
 ## FAQ

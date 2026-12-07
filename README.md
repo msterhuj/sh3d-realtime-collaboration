@@ -81,10 +81,10 @@ Don't go beyond the computer's physical memory. These settings come from the [Sw
 
 ## Development
 
-- `./gradlew build` compiles, tests and produces `build/libs/RealTimeCollaboration-<version>.sh3p`. Some tests open a Sweet Home 3D window: they need a display (`xvfb-run` on headless Linux), otherwise they are skipped.
+- `./gradlew build` compiles, tests and produces `build/libs/RealTimeCollaboration-0.0.0-dev.sh3p` (`-Pversion=<version>` to set the version). Every CI run attaches the built `.sh3p` to its run as an artifact. Some tests open a Sweet Home 3D window: they need a display (`xvfb-run` on headless Linux), otherwise they are skipped.
 - `./gradlew test -Psh3dJars=<folder>` runs the tests against all the jars of an installed Sweet Home 3D (the application's `Contents/app` on macOS), useful for versions with no published jar.
 - `./gradlew runTwoInstances` launches two isolated Sweet Home 3D instances with the plug-in; `-Psh3d=<executable>` for an installed Sweet Home 3D.
-- Publishing a release: push a `v<version>` tag, where `<version>` is the one in `src/main/resources/ApplicationPlugin.properties`.
+- Versions follow [semantic versioning](https://semver.org). [Release Drafter](https://github.com/release-drafter/release-drafter) keeps a draft release up to date with the changelog of merged pull requests and computes the next version from their labels: `major`, `feature` (minor), anything else patch; `feat/`, `fix/` and `chore/` branches get `feature`, `fix` and `chore` automatically, and `skip-changelog` leaves a pull request out. Publishing the draft builds the plug-in with its version and attaches the `.sh3p` to the release. To force a version: **Actions > Release Drafter > Run workflow** with the version.
 - [Manual UI checklist](docs/manual-checklist.md), to go through before a release.
 
 ## FAQ

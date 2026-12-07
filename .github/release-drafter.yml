@@ -1,0 +1,38 @@
+name-template: 'v$RESOLVED_VERSION'
+tag-template: 'v$RESOLVED_VERSION'
+categories:
+  - title: 'Breaking changes'
+    semver-increment: major
+    when:
+      label: 'major'
+  - title: 'Features'
+    semver-increment: minor
+    when:
+      label: 'feature'
+  - title: 'Fixes'
+    when:
+      label: 'fix'
+  - title: 'Maintenance'
+    when:
+      label: 'chore'
+  - type: 'pre-exclude'
+    when:
+      label: 'skip-changelog'
+  - type: 'version-resolver'
+    semver-increment: patch
+change-template: '- $TITLE (#$NUMBER) @$AUTHOR'
+change-title-escapes: '\<*_&'
+template: |
+  ## Changes
+
+  $CHANGES
+autolabeler:
+  - label: 'feature'
+    branch:
+      - '/^feat\//'
+  - label: 'fix'
+    branch:
+      - '/^fix\//'
+  - label: 'chore'
+    branch:
+      - '/^chore\//'
