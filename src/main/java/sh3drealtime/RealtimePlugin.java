@@ -281,9 +281,28 @@ public class RealtimePlugin extends Plugin {
       @Override
       public void refused(Version hostVersion) {
         guest = null;
-        if (progress != null) {
+        if (joined) {
+          closed(Bye.LOST);
+        } else if (progress != null) {
           abandon();
           dialogs.showVersionMismatch(arrival.originWindow(), version(), hostVersion);
+        }
+      }
+
+      @Override
+      public void reconnecting(Bye cause) {
+        localCopy.write();
+        log(SessionLog.Severity.WARNING, dialogs.text("reconnecting." + cause));
+        if (bar != null) {
+          bar.reconnecting(System.currentTimeMillis());
+        }
+      }
+
+      @Override
+      public void reconnected() {
+        if (bar != null) {
+          log(SessionLog.Severity.INFO, dialogs.text("reconnected"));
+          updateSession();
         }
       }
 

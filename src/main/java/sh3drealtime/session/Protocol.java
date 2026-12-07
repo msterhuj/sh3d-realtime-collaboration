@@ -19,8 +19,12 @@ import javax.crypto.spec.SecretKeySpec;
 final class Protocol {
   static final String ID = "sh3d-realtime";
   static final int FLUSH_MS = 30;
+  static final long FINGERPRINT_MS = 10_000;
 
-  /** Guest → host: protocol id, plug-in version, file format, display name, previous participant id or 0. */
+  /**
+   * Guest → host: protocol id, plug-in version, file format, display name, participant id it had before
+   * reconnecting or 0.
+   */
   static final int HELLO = 1;
   /** Host → guest, then closes: its plug-in version, its file format. */
   static final int VERSION_REFUSED = 0;
@@ -30,7 +34,7 @@ final class Protocol {
   static final int AUTH = 11;
   /** Either way, then closes: {@link Bye} ordinal. */
   static final int BYE = 12;
-  /** Host → guest: participant id. */
+  /** Host → guest: participant id, shared home id (drawn at each opening to the network). */
   static final int WELCOME = 2;
   /**
    * Host → guest: seq, host's file name (without folder nor extension, empty if unsaved), operations creating the
@@ -56,6 +60,8 @@ final class Protocol {
   static final int ARRIVED = 13;
   /** Host → guests: participant id, {@link Bye} ordinal. */
   static final int DEPARTED = 14;
+  /** Host → all, every {@value #FINGERPRINT_MS} ms when nothing waits: seq, hash of the shared home at that seq. */
+  static final int FINGERPRINT = 15;
 
   static final int HOST_ID = 0;
 

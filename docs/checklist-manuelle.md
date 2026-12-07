@@ -55,7 +55,9 @@ Sweet Home 3D installé par l'installeur Windows 32 bits (Java 8 embarqué), hô
 - [ ] Hôte sans mot de passe : rejoindre sans mot de passe fonctionne ; avec un mot de passe, il est refusé comme faux.
 - [ ] Version différente (changer `version` dans `ApplicationPlugin.properties` d'une instance de `runTwoInstances`) : la nouvelle fenêtre se ferme ; le message donne les deux versions du plugin et du format de fichier et l'adresse des releases, texte sélectionnable et copiable.
 - [ ] L'hôte ferme au réseau pendant qu'un invité est connecté : l'invité reçoit « L'hôte a fermé la maison partagée ».
-- [ ] Couper le réseau de l'invité (Wi-Fi coupé) pendant la session : l'invité est averti de la perte de connexion au bout de 15 s environ, l'hôte ne le compte plus.
+- [ ] Couper le réseau de l'invité (Wi-Fi coupé) pendant un déplacement de meuble, continuer à éditer des deux côtés, puis le rétablir dans les 2 min : la session reprend seule, les deux fenêtres ont les modifications des deux côtés, et la copie locale a été écrite à la coupure. « Quitter la session » reste disponible pendant la coupure.
+- [ ] Couper le réseau de l'invité plus de 2 min : la session se termine, la copie locale est écrite et la fenêtre reste une maison ordinaire.
+- [ ] Couper le réseau de l'invité, fermer puis rouvrir l'hôte au réseau sur le même port, rétablir le réseau : la session de l'invité se termine sans toucher à sa maison.
 - [ ] Fermer la fenêtre de l'hôte pendant qu'un invité est connecté : l'invité garde une fenêtre ordinaire et un message l'avertit.
 
 ### Copie locale de l'invité

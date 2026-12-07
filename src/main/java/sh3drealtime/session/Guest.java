@@ -7,6 +7,7 @@ import static sh3drealtime.session.Protocol.BATCH;
 import static sh3drealtime.session.Protocol.CHALLENGE;
 import static sh3drealtime.session.Protocol.CHUNK;
 import static sh3drealtime.session.Protocol.DEPARTED;
+import static sh3drealtime.session.Protocol.FINGERPRINT;
 import static sh3drealtime.session.Protocol.HELLO;
 import static sh3drealtime.session.Protocol.OPS;
 import static sh3drealtime.session.Protocol.REFUSAL;
@@ -30,6 +31,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
+import java.util.logging.Logger;
 import sh3drealtime.sync.Codec;
 import sh3drealtime.sync.Op;
 import sh3drealtime.sync.SyncedHome;
@@ -37,11 +40,19 @@ import sh3drealtime.sync.SyncedHome;
 /**
  * A guest's side of a session, without Swing. Local changes apply at once and become pending writes: remote
  * values of a pending pair are ignored until the host acknowledges its last write, which is ordered later and wins.
- * The full state and each batch wait until the contents they use are received, and so do the later ones. Everything
- * but {@link #join} and content chunks runs on the executor standing in for the EDT.
+ * The full state and each batch wait until the contents they use are received, and so do the later ones. A link
+ * lost after the arrival, or a home found to diverge from the host's fingerprint, is replaced by a new one while the
+ * home stays editable; its full state is merged with what was done meanwhile (ADR 0009). Everything but
+ * {@link #join}, connecting and content chunks runs on the executor standing in for the EDT.
  */
 public final class Guest {
   static final int CONNECT_TIMEOUT_MS = 10_000;
+  /** Delay before the second reconnection attempt, doubled for each next one up to {@link #MAX_RETRY_MS}. */
+  static final long FIRST_RETRY_MS = 2_000;
+  static final long MAX_RETRY_MS = 10_000;
+  /** Reconnection gives up past this long; not final for tests. */
+  static volatile long reconnectWindowMs = 120_000;
+  private static final Logger LOGGER = Logger.getLogger(Guest.class.getName());
 
   /** Called on the executor standing in for the EDT. None is called after {@link Guest#close}. */
   public interface Listener {
@@ -51,10 +62,13 @@ public final class Guest {
      */
     void joined(String hostFileName);
 
-    /** The link ended, before or after {@link #joined}. */
+    /**
+     * The session ended, before or after {@link #joined}: the host left, refused the password, or another reason of
+     * {@link Bye} that does not reconnect; {@link Bye#GAVE_UP} after {@link #reconnecting}.
+     */
     void closed(Bye reason);
 
-    /** The host runs another {@link Version}: the link is closed. */
+    /** The host runs another {@link Version}: the session ended. */
     void refused(Version host);
 
     /** Operations of others, a refusal or the full state changed the home. */
@@ -65,92 +79,97 @@ public final class Guest {
 
     /** Another guest's link ended, after {@link #joined}. */
     void departed(int id, String name, Bye reason);
+    /**
+     * The link was lost after the arrival ({@link Bye#LOST}, {@link Bye#SLOW}) or the home diverged from the host's
+     * ({@link Bye#DIVERGED}): reconnection attempts start now, for {@link #reconnectWindowMs} at most, while the home
+     * stays editable. Then comes {@link #reconnected} or {@link #closed}.
+     */
+    void reconnecting(Bye cause);
+
+    /**
+     * The home is merged with a new full state and the session goes on; actions done before can no longer be
+     * undone.
+     */
+    void reconnected();
   }
 
   private final SyncedHome synced;
   private final Contents contents;
-  private final Contents.Peer host;
+  private final Executor edt;
   private final Listener listener;
-  private final Connection connection;
-  /** The full state, batches and refusals not handled yet, in seq order. */
-  private final Deque<Received> waiting = new ArrayDeque<>();
   private final Ticker ticker;
+  private final InetAddress address;
+  private final int port;
+  private final Version version;
+  private final String displayName;
   private final String password;
   /** Display names by participant id, as the host told them. */
   private final Map<Integer, String> participants = new TreeMap<>();
+  /** The current link, null between its loss and the next attempt. */
+  private Connection connection;
+  private Contents.Peer host;
+  /** The full state, batches and refusals received on the current link and not handled yet, in seq order. */
+  private final Deque<Received> waiting = new ArrayDeque<>();
+  private boolean challenged;
+  /** Given by the current link's WELCOME, kept after its loss to be sent in the next HELLO. */
   private int participantId;
+  private boolean stateReceived;
+  private long sharedHomeId;
   private long lastOpId;
   private long lastSeq = -1;
-  private boolean challenged;
-  private boolean stateReceived;
   private String hostFileName;
+  /** The session started: the first full state is applied. */
   private boolean joined;
+  /** The current link's full state is applied: local changes are sent. */
+  private boolean live;
+  private boolean reconnecting;
+  private long reconnectStart;
+  private int attempts;
+  /** Fingerprint comparisons that failed since the last that matched. */
+  private int divergences;
   private boolean closed;
 
-  private Guest(Home home, UserPreferences preferences, Executor edt, Connection connection, String password,
-      Listener listener) {
-    this.password = password;
+  private Guest(Home home, UserPreferences preferences, Executor edt, InetAddress address, int port, Version version,
+      String displayName, String password, Listener listener) {
     this.synced = new SyncedHome(home, preferences);
     this.contents = new Contents(preferences, edt, this::contentReceived);
-    this.host = contents.new Peer(connection);
-    this.connection = connection;
+    this.edt = edt;
     this.listener = listener;
+    this.address = address;
+    this.port = port;
+    this.version = version;
+    this.displayName = displayName;
+    this.password = password;
     ticker = new Ticker(edt, Protocol.FLUSH_MS, this::flush);
-    Inbox<byte[]> inbox = new Inbox<>(edt, this::receive);
-    connection.start(new Connection.Handler() {
-      @Override
-      public void onFrame(byte[] frame) {
-        if (frame.length > 0 && frame[0] == CHUNK) {
-          receiveChunk(frame);
-        } else {
-          inbox.add(frame);
-        }
-      }
-
-      @Override
-      public void onClosed(Bye reason) {
-        edt.execute(() -> {
-          if (!closed) {
-            close();
-            listener.closed(reason);
-          }
-        });
-      }
-    });
   }
 
   /**
    * Connects to a host, giving up after {@value #CONNECT_TIMEOUT_MS} ms, and joins its shared home into
-   * {@code home}, a new empty home, with {@code password}, empty for none. Call from any thread: it blocks until
-   * connected.
+   * {@code home}, a new empty home, with {@code password}, empty for none, kept to reconnect. Call from any thread:
+   * it blocks until connected.
    */
   public static Guest join(Home home, UserPreferences preferences, Executor edt, InetAddress host, int port,
       Version version, String displayName, String password, Listener listener) throws IOException {
-    Socket socket = new Socket();
+    Socket socket = connect(host, port);
     Connection connection;
     try {
-      socket.connect(new InetSocketAddress(host, port), CONNECT_TIMEOUT_MS);
       connection = new Connection(socket, "sh3drealtime-host", Connection.MAX_FRAME);
     } catch (IOException e) {
       socket.close();
       throw e;
     }
-    Guest guest = new Guest(home, preferences, edt, connection, password, listener);
-    guest.connection.send(Protocol.frame(HELLO, out -> {
-      out.writeUTF(Protocol.ID);
-      out.writeUTF(version.plugin);
-      out.writeLong(version.fileFormat);
-      out.writeUTF(displayName);
-      out.writeInt(0);
-    }));
+    Guest guest = new Guest(home, preferences, edt, host, port, version, displayName, password, listener);
+    guest.start(connection);
     return guest;
   }
 
-  /** Says BYE to the host. Call on the EDT. */
+  /** Says BYE to the host, or stops reconnecting. Call on the EDT. */
   public void close() {
     closed = true;
     ticker.stop();
-    connection.bye(Bye.LEFT);
+    if (connection != null) {
+      connection.bye(Bye.LEFT);
+    }
     synced.close();
   }
 
@@ -169,18 +188,138 @@ public final class Guest {
   }
 
   boolean isSettled() {
-    return joined && synced.isSettled();
+    return live && synced.isSettled();
   }
 
   String fingerprint() {
     return synced.fingerprint();
   }
 
+  private static Socket connect(InetAddress host, int port) throws IOException {
+    Socket socket = new Socket();
+    try {
+      socket.connect(new InetSocketAddress(host, port), CONNECT_TIMEOUT_MS);
+      return socket;
+    } catch (IOException e) {
+      socket.close();
+      throw e;
+    }
+  }
+
+  /** Starts the handshake on a new link; what the previous one left is dropped. */
+  private void start(Connection link) {
+    int previousId = participantId;
+    connection = link;
+    Contents.Peer peer = contents.new Peer(link);
+    host = peer;
+    challenged = false;
+    participantId = 0;
+    stateReceived = false;
+    participants.clear();
+    Inbox<byte[]> inbox = new Inbox<>(edt, frames -> {
+      if (link == connection) {
+        receive(frames);
+      }
+    });
+    link.start(new Connection.Handler() {
+      @Override
+      public void onFrame(byte[] frame) {
+        if (frame.length > 0 && frame[0] == CHUNK) {
+          receiveChunk(link, peer, frame);
+        } else {
+          inbox.add(frame);
+        }
+      }
+
+      @Override
+      public void onClosed(Bye reason) {
+        edt.execute(() -> {
+          if (link == connection && !closed) {
+            lost(reason);
+          }
+        });
+      }
+    });
+    link.send(Protocol.frame(HELLO, out -> {
+      out.writeUTF(Protocol.ID);
+      out.writeUTF(version.plugin);
+      out.writeLong(version.fileFormat);
+      out.writeUTF(displayName);
+      out.writeInt(previousId);
+    }));
+  }
+
+  /** The current link ended: the session goes on through a new one if the reason allows it, else it ends. */
+  private void lost(Bye reason) {
+    connection.close();
+    connection = null;
+    live = false;
+    waiting.clear();
+    if (!joined || !reason.reconnects()) {
+      end(reason);
+      return;
+    }
+    if (!reconnecting) {
+      reconnecting = true;
+      reconnectStart = System.nanoTime();
+      attempts = 0;
+      listener.reconnecting(reason);
+    }
+    if (!closed) {
+      attempt();
+    }
+  }
+
+  /** Connects again, at once the first time, then after a delay growing up to its bound, within the window. */
+  private void attempt() {
+    long delay = attempts == 0 ? 0 : Math.min(FIRST_RETRY_MS << Math.min(attempts - 1, 8), MAX_RETRY_MS);
+    long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - reconnectStart);
+    if (elapsed + delay > reconnectWindowMs) {
+      end(Bye.GAVE_UP);
+      return;
+    }
+    attempts++;
+    Thread thread = new Thread(() -> {
+      try {
+        Thread.sleep(delay);
+        Socket socket = connect(address, port);
+        edt.execute(() -> {
+          if (closed) {
+            closeQuietly(socket);
+            return;
+          }
+          try {
+            start(new Connection(socket, "sh3drealtime-host", Connection.MAX_FRAME));
+          } catch (IOException e) {
+            closeQuietly(socket);
+            attempt();
+          }
+        });
+      } catch (IOException e) {
+        edt.execute(() -> {
+          if (!closed) {
+            attempt();
+          }
+        });
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+    }, "sh3drealtime-reconnect");
+    thread.setDaemon(true);
+    thread.start();
+  }
+
+  private void end(Bye reason) {
+    close();
+    listener.closed(reason);
+  }
+
   /** Handles every frame waiting, in order: content messages at once, the others once their contents are held. */
   private void receive(List<byte[]> frames) {
+    Connection link = connection;
     try {
       for (byte[] frame : frames) {
-        if (closed) {
+        if (closed || connection != link) {
           return;
         }
         DataInputStream in = Protocol.read(frame);
@@ -193,9 +332,15 @@ public final class Guest {
           challenged = true;
           byte[] nonce = new byte[frame.length - 1];
           in.readFully(nonce);
-          connection.send(Protocol.frame(AUTH, out -> out.write(Protocol.proof(password, nonce))));
+          link.send(Protocol.frame(AUTH, out -> out.write(Protocol.proof(password, nonce))));
         } else if (tag == WELCOME && challenged && participantId == 0) {
           participantId = in.readInt();
+          long homeId = in.readLong();
+          if (joined && homeId != sharedHomeId) {
+            end(Bye.OTHER_HOME);
+            return;
+          }
+          sharedHomeId = homeId;
         } else if (tag == STATE && participantId != 0 && !stateReceived) {
           stateReceived = true;
           long seq = in.readLong();
@@ -213,7 +358,8 @@ public final class Guest {
           int id = in.readInt();
           String name = in.readUTF();
           participants.put(id, name);
-          if (joined) {
+          // Those before STATE tell who is there, at the arrival as at each reconnection.
+          if (joined && stateReceived) {
             listener.arrived(id, name);
           }
         } else if (tag == DEPARTED && participantId != 0) {
@@ -223,9 +369,11 @@ public final class Guest {
           if (name != null && joined) {
             listener.departed(id, name, reason);
           }
+        } else if (tag == FINGERPRINT && stateReceived) {
+          checkFingerprint(in.readLong(), in.readUTF());
         } else if (tag == ANNOUNCE && participantId != 0) {
           contents.receiveAnnounce(host, in);
-        } else if (tag == REQUEST && joined) {
+        } else if (tag == REQUEST && live) {
           contents.receiveRequest(host, in);
         } else {
           throw new IOException("Unexpected message " + tag);
@@ -233,17 +381,39 @@ public final class Guest {
       }
       handleWaiting();
     } catch (IOException | RuntimeException e) {
-      connection.close();
+      link.close();
     }
   }
 
-  private void receiveChunk(byte[] frame) {
+  /**
+   * Compares with the host's fingerprint, when this home is at its seq with nothing of its own on the way. A
+   * divergence reconnects once; one still there afterwards, as a wall pattern missing here, no reconnection repairs:
+   * it is only logged, until the fingerprints match again.
+   */
+  private void checkFingerprint(long seq, String hostFingerprint) throws IOException {
+    handleWaiting();
+    if (!live || !waiting.isEmpty() || seq != lastSeq || !synced.isSettled()) {
+      return;
+    }
+    String fingerprint = synced.fingerprint();
+    if (fingerprint.equals(hostFingerprint)) {
+      divergences = 0;
+    } else if (divergences++ == 0) {
+      LOGGER.warning("Shared home diverged at seq " + seq + ": " + fingerprint + " here, " + hostFingerprint
+          + " at the host; reconnecting");
+      lost(Bye.DIVERGED);
+    } else if (divergences == 2) {
+      LOGGER.warning("Shared home still diverges after reconnecting, at seq " + seq + ": not reconnecting again");
+    }
+  }
+
+  private void receiveChunk(Connection link, Contents.Peer peer, byte[] frame) {
     try {
       DataInputStream in = Protocol.read(frame);
       in.readUnsignedByte();
-      contents.receiveChunk(host, in);
+      contents.receiveChunk(peer, in);
     } catch (IOException | RuntimeException e) {
-      connection.close();
+      link.close();
     }
   }
 
@@ -251,7 +421,9 @@ public final class Guest {
     try {
       handleWaiting();
     } catch (IOException | RuntimeException e) {
-      connection.close();
+      if (connection != null) {
+        connection.close();
+      }
     }
   }
 
@@ -265,15 +437,24 @@ public final class Guest {
     while (!closed && !waiting.isEmpty() && contents.resolve(host, waiting.peek().ops)) {
       Received received = waiting.remove();
       if (received.tag == STATE) {
-        // The state always carries the home's settings: only a difference changes the home.
-        String before = synced.fingerprint();
-        synced.apply(Collections.singletonList(received.ops), new ArrayList<>());
         lastSeq = received.seq;
-        joined = true;
-        if (!synced.fingerprint().equals(before)) {
+        live = true;
+        if (joined) {
+          reconnecting = false;
+          lastOpId = 0;
+          send(synced.merge(received.ops));
           listener.remoteApplied();
+          listener.reconnected();
+        } else {
+          joined = true;
+          // The state always carries the home's settings: only a difference changes the home.
+          String before = synced.fingerprint();
+          synced.apply(Collections.singletonList(received.ops), new ArrayList<>());
+          if (!synced.fingerprint().equals(before)) {
+            listener.remoteApplied();
+          }
+          listener.joined(hostFileName);
         }
-        listener.joined(hostFileName);
       } else if (received.tag == BATCH) {
         lastSeq = received.seq;
         if (received.origin == participantId) {
@@ -302,10 +483,12 @@ public final class Guest {
   }
 
   private void flush() {
-    if (!joined || closed) {
-      return;
+    if (live && !closed) {
+      send(synced.collect());
     }
-    List<Op> ops = synced.collect();
+  }
+
+  private void send(List<Op> ops) {
     if (!ops.isEmpty()) {
       long opId = ++lastOpId;
       synced.pend(ops, opId);
@@ -313,6 +496,14 @@ public final class Guest {
         out.writeLong(opId);
         Codec.writeOps(out, ops);
       }));
+    }
+  }
+
+  private static void closeQuietly(Socket socket) {
+    try {
+      socket.close();
+    } catch (IOException ignored) {
+      // Already closed.
     }
   }
 
