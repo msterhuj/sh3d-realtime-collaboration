@@ -1,1 +1,1 @@
-rootProject.name = "sweet-home-3d-realtime"
+rootProject.name = "sh3d-realtime-collaboration"

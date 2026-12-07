@@ -1,6 +1,6 @@
-# Sweet Home 3D Realtime
+# RealTimeCollaboration
 
-Plugin Sweet Home 3D (Java, `.sh3p`) + serveur auto-hébergé (Docker) pour l'édition multi-utilisateurs en temps réel d'un même plan.
+Plugin Sweet Home 3D (Java, `.sh3p`) pour l'édition multi-utilisateurs en temps réel d'un même plan. Un serveur auto-hébergé est visé pour une v2.
 
 Docs de conception en français ; identifiants de code en anglais.
 

@@ -53,7 +53,7 @@ import sh3drealtime.sync.UndoOutcome;
 /** The session dialogs, in the language of Sweet Home 3D: French, else English. */
 final class Dialogs {
   private static final Logger LOGGER = Logger.getLogger(Dialogs.class.getName());
-  static final String RELEASES = "https://github.com/msterhuj/sweet-home-3d-realtime/releases";
+  static final String RELEASES = "https://github.com/msterhuj/sh3d-realtime-collaboration/releases";
 
   private final UserPreferences preferences;
 

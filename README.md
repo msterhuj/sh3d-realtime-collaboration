@@ -1,4 +1,4 @@
-# Sweet Home 3D Realtime
+# RealTimeCollaboration
 
 Plugin Sweet Home 3D pour éditer à plusieurs, en même temps, le même plan, chacun depuis son propre Sweet Home 3D. Un meuble qu'un participant glisse bouge chez les autres pendant le geste.
 
@@ -11,7 +11,7 @@ Pas de serveur à installer : le participant qui possède le `.sh3d` (l'**hôte*
 
 ## Installation
 
-1. Télécharger le fichier `.sh3p` depuis la page des releases GitHub du projet.
+1. Télécharger le fichier `.sh3p` depuis la [page des releases](https://github.com/msterhuj/sh3d-realtime-collaboration/releases).
 2. Double-cliquer dessus : Sweet Home 3D installe le plugin.
 
 Chaque participant installe la même version. Le plugin ne se met jamais à jour tout seul, et l'hôte ne le transmet pas aux invités.
@@ -64,11 +64,30 @@ Ne pas dépasser la mémoire physique de la machine. Ces réglages viennent de l
 
 ## Développement
 
-- `./gradlew build` compile, teste et produit `build/libs/sweet-home-3d-realtime.sh3p`. Certains tests ouvrent une fenêtre Sweet Home 3D : il faut un écran (`xvfb-run` sous Linux sans écran), sinon ils sont ignorés.
+- `./gradlew build` compile, teste et produit `build/libs/RealTimeCollaboration-<version>.sh3p`. Certains tests ouvrent une fenêtre Sweet Home 3D : il faut un écran (`xvfb-run` sous Linux sans écran), sinon ils sont ignorés.
 - `./gradlew test -Psh3dJars=<dossier> --tests sh3drealtime.ActionRewiringTest` rejoue le test d'intégration contre les jars d'un Sweet Home 3D installé, par exemple la 7.6.1 (`Contents/app` de l'application sous macOS), dont aucun jar n'est publié.
 - `./gradlew runTwoInstances` lance deux Sweet Home 3D isolés avec le plugin ; `-Psh3d=<exécutable>` pour un Sweet Home 3D installé.
 - Publier une release : pousser un tag `v<version>`, où `<version>` est celle de `src/main/resources/ApplicationPlugin.properties`.
 - [Checklist manuelle de l'interface](docs/checklist-manuelle.md), à passer avant une release.
+
+## FAQ
+
+### Ce plugin a-t-il été écrit avec une IA ?
+
+Oui. Je l'ai créé pour un besoin personnel : travailler à plusieurs sur le même plan Sweet Home 3D.
+
+- **De moi** : l'idée, l'architecture et les choix de conception (l'hôte fait foi, la dernière écriture gagne par groupe de propriétés, Ctrl+Z n'annule que ses propres actions, les contenus reçus sont contrôlés…). Ils sont consignés dans la [spec](.scratch/sync-temps-reel/spec.md), les [décisions d'architecture](docs/adr/) et le [glossaire](GLOSSARY.md).
+- **De l'IA** : la mise en œuvre, c'est-à-dire le code et les tests, écrits par Claude (Anthropic) avec Claude Code, à partir de cette spec et de ses [tickets](.scratch/sync-temps-reel-v1/issues/).
+
+Je relis le code et j'en assume la responsabilité.
+
+### Les contributions sont-elles acceptées ?
+
+Oui : rapports de bug (joindre le journal de session aide beaucoup), propositions et pull requests. Une contribution faite avec l'aide d'une IA est la bienvenue, à condition de le signaler dans la pull request et d'avoir relu et compris ce qu'elle propose.
+
+### Ce plugin est-il lié au projet Sweet Home 3D ?
+
+Non. C'est un plugin indépendant, sans lien avec les éditeurs de Sweet Home 3D.
 
 ## Licence
 
