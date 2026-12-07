@@ -218,7 +218,7 @@ final class Dialogs {
     return text(key, refusal.entry, measured, limit, refusal.reference);
   }
 
-  private String objectName(Object object) {
+  String objectName(Object object) {
     if (object == null) {
       return text("unknownObject");
     }

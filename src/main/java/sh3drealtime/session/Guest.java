@@ -60,7 +60,7 @@ public final class Guest {
   private static final Logger LOGGER = Logger.getLogger(Guest.class.getName());
 
   /** Called on the executor standing in for the EDT. None is called after {@link Guest#close}. */
-  public interface Listener {
+  public interface Listener extends SyncedHome.ModalWindows {
     /**
      * The full state is applied: the session starts. {@code hostFileName}, received from the network, is the name of
      * the host's file without folder nor extension, empty if never saved.
@@ -140,7 +140,7 @@ public final class Guest {
 
   private Guest(Home home, UserPreferences preferences, Executor edt, InetAddress address, int port, Version version,
       String displayName, String password, Listener listener) {
-    this.synced = new SyncedHome(home, preferences);
+    this.synced = new SyncedHome(home, preferences, listener);
     this.home = home;
     this.contents = new Contents(preferences, edt, null, new Contents.Events() {
       @Override
