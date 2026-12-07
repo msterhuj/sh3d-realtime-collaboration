@@ -69,11 +69,24 @@ Sweet Home 3D installé par l'installeur Windows 32 bits (Java 8 embarqué), hô
 
 ### Barre de session
 
-_À compléter._
+- [ ] Hors session, aucune bande en bas de la fenêtre ; à l'ouverture au réseau, une bande apparaît sous le plan et la vue 3D (pas une barre d'outils déplaçable), avec « Hôte · 1 participant » à gauche et le bouton « Session » à droite ; elle disparaît à la fermeture au réseau.
+- [ ] Un invité arrive : chez l'hôte « Hôte · 2 participants » et « Bob est arrivé » au centre, qui s'efface après 10 s ; il part : « Bob est parti ».
+- [ ] Chez l'invité : « Invité chez Alice · connecté » à gauche, chemin de la copie locale au centre ; un clic dessus ouvre son dossier dans le gestionnaire de fichiers.
+- [ ] Rendre le dossier de la copie non inscriptible, modifier la maison et attendre 5 min : le chemin passe en rouge (infobulle avec la raison) et le bouton devient « Session (1) » ; le rendre inscriptible et attendre 5 min de plus : le chemin redevient normal ; ouvrir la fenêtre « Session » remet le bouton à « Session ».
+- [ ] « Fermer au réseau » avec un invité connecté demande confirmation (« 1 invité est connecté… ») ; « Non » laisse la session ouverte ; sans invité, aucune confirmation.
+- [ ] « Quitter la session » demande confirmation en nommant le chemin de la copie locale ; « Oui » : la bande disparaît, la fenêtre reste ouverte comme maison ordinaire.
+- [ ] Fermer la fenêtre de l'hôte (ou quitter Sweet Home 3D) avec un invité connecté : aucune confirmation de session ; chez l'invité, un dialogue « L'hôte a fermé la maison partagée » donne le chemin de la copie locale, puis la bande disparaît.
+- [ ] Couper le réseau de l'invité : le dialogue de fin nomme la perte de connexion et le chemin de la copie locale.
+- [ ] Interface en français puis en anglais : textes de la bande traduits.
 
 ### Fenêtre « Session »
 
-_À compléter._
+- [ ] Le bouton « Session » ouvre une fenêtre non modale (le plan reste éditable derrière) ; un second clic ramène la même fenêtre, jamais une deuxième ; chaque fenêtre en session a la sienne.
+- [ ] Participants : l'hôte d'abord, marqué « (hôte) » ; sa propre ligne porte « (vous) » ; deux invités nommés « Bob » apparaissent « Bob » et « Bob (2) » chez tous les participants.
+- [ ] Sous les participants, le journal de session : ouverture au réseau ou arrivée chez l'hôte, arrivées, départs, écritures de la copie locale, une ligne horodatée chacune ; les avertissements en orange, les erreurs en rouge.
+- [ ] « Copier » met tout le journal dans le presse-papiers ; « Ouvrir le dossier » ouvre `Documents/Sweet Home 3D Realtime/Journaux`, qui contient `<nom de la maison> <AAAA-MM-JJ HHhMM>.log` (chez l'invité, le même nom que sa copie locale) avec les mêmes lignes, et qui reste après la session.
+- [ ] Chez l'hôte, « Exclure » est grisé tant qu'aucun invité n'est sélectionné, absent chez l'invité. Exclure Bob demande confirmation ; « Oui » : chez Bob, un dialogue dit que l'hôte l'a exclu et donne le chemin de sa copie locale, sa fenêtre reste ouverte comme maison ordinaire, sans reconnexion ; chez l'hôte et les autres invités, « Bob a été exclu » au journal.
+- [ ] Bob peut refaire « Rejoindre » après son exclusion.
 
 ### Signalements
 

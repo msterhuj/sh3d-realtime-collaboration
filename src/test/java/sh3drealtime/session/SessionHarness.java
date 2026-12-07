@@ -23,6 +23,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -38,6 +39,7 @@ import java.util.function.Function;
 final class SessionHarness implements AutoCloseable {
   static final String CHAIR = "test#chair";
   static final Version VERSION = new Version("test", Home.CURRENT_VERSION);
+  static final String HOST_NAME = "Alice";
   private static final long CALM_TIMEOUT_MS = 10_000;
 
   private final Path catalogFolder;
@@ -56,7 +58,22 @@ final class SessionHarness implements AutoCloseable {
     hostSession = host.call(home -> {
       try {
         return Host.open(home, host.preferences, host.executor, InetAddress.getLoopbackAddress(), 0, VERSION,
-            password, () -> host.remoteApplications++);
+            HOST_NAME, password, new Host.Listener() {
+              @Override
+              public void remoteApplied() {
+                host.remoteApplications++;
+              }
+
+              @Override
+              public void arrived(int id, String name) {
+                host.presence.add("arrived " + id + " " + name);
+              }
+
+              @Override
+              public void departed(int id, String name, Bye reason) {
+                host.presence.add("departed " + id + " " + name + " " + reason);
+              }
+            });
       } catch (IOException e) {
         throw new UncheckedIOException(e);
       }
@@ -82,6 +99,11 @@ final class SessionHarness implements AutoCloseable {
     return join(VERSION, password, port());
   }
 
+  /** Joins as {@code name} without waiting for the arrival. */
+  Participant join(String name) throws Exception {
+    return join(VERSION, password, port(), name);
+  }
+
   /** Joins without waiting for the arrival, which may be refused. */
   Participant join(Version version, String password) throws Exception {
     return join(version, password, port());
@@ -102,7 +124,11 @@ final class SessionHarness implements AutoCloseable {
   }
 
   private Participant join(Version version, String password, int port) throws Exception {
-    Participant guest = new Participant("guest" + (guests.size() + 1));
+    return join(version, password, port, "guest" + (guests.size() + 1));
+  }
+
+  private Participant join(Version version, String password, int port, String name) throws Exception {
+    Participant guest = new Participant(name);
     guest.guestSession = guest.call(home -> {
       try {
         return Guest.join(home, guest.preferences, guest.executor, InetAddress.getLoopbackAddress(), port, version,
@@ -126,6 +152,16 @@ final class SessionHarness implements AutoCloseable {
               @Override
               public void remoteApplied() {
                 guest.remoteApplications++;
+              }
+
+              @Override
+              public void arrived(int id, String name) {
+                guest.presence.add("arrived " + id + " " + name);
+              }
+
+              @Override
+              public void departed(int id, String name, Bye reason) {
+                guest.presence.add("departed " + id + " " + name + " " + reason);
               }
             });
       } catch (IOException e) {
@@ -154,6 +190,14 @@ final class SessionHarness implements AutoCloseable {
   /** Number of guests the host sends its batches to. */
   int hostGuestCount() throws Exception {
     return host.call(home -> hostSession.guestCount());
+  }
+
+  Map<Integer, String> hostParticipants() throws Exception {
+    return host.call(home -> hostSession.participants());
+  }
+
+  void exclude(int guestId) throws Exception {
+    host.edit(home -> hostSession.exclude(guestId));
   }
 
   /** Number of batches the host has ordered so far. */
@@ -234,6 +278,8 @@ final class SessionHarness implements AutoCloseable {
     final ExecutorService executor;
     /** Arrival and end notifications of a guest, in order; touched on its executor only. */
     final List<String> events = new ArrayList<>();
+    /** Arrivals and departures of others told to this participant, in order; touched on its executor only. */
+    final List<String> presence = new ArrayList<>();
     /** Remote changes applied to this participant's home; touched on its executor only. */
     int remoteApplications;
     /** As received by a guest at its arrival; touched on its executor only. */
@@ -254,9 +300,32 @@ final class SessionHarness implements AutoCloseable {
 
     /** Waits until this guest has had {@code count} notifications, and returns them all. */
     List<String> awaitEvents(int count) throws Exception {
+      return await(events, count);
+    }
+
+    /** Waits until this participant was told of {@code count} arrivals and departures, and returns them all. */
+    List<String> awaitPresence(int count) throws Exception {
+      return await(presence, count);
+    }
+
+    /** This guest's participant id. */
+    int id() throws Exception {
+      return call(home -> guestSession.id());
+    }
+
+    /** Participant ids and names as this guest knows them. */
+    Map<Integer, String> participants() throws Exception {
+      return call(home -> guestSession.participants());
+    }
+
+    void leave() throws Exception {
+      edit(home -> guestSession.close());
+    }
+
+    private List<String> await(List<String> list, int count) throws Exception {
       long deadline = System.currentTimeMillis() + 30_000;
       List<String> received;
-      while ((received = call(home -> new ArrayList<>(events))).size() < count) {
+      while ((received = call(home -> new ArrayList<>(list))).size() < count) {
         if (System.currentTimeMillis() > deadline) {
           throw new AssertionError(name + " had only " + received);
         }

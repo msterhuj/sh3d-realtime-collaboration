@@ -52,6 +52,10 @@ final class Protocol {
   static final int REQUEST = 8;
   /** Either way, answering a request, interleaved with the other messages: SHA-1, the next bytes of its entries. */
   static final int CHUNK = 9;
+  /** Host → guests: participant id, display name. A newcomer gets one per participant, itself included, before STATE. */
+  static final int ARRIVED = 13;
+  /** Host → guests: participant id, {@link Bye} ordinal. */
+  static final int DEPARTED = 14;
 
   static final int HOST_ID = 0;
 

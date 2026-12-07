@@ -2,11 +2,14 @@ package sh3drealtime;
 
 import com.eteks.sweethome3d.model.UserPreferences;
 import java.awt.Component;
+import java.awt.Desktop;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
 import java.awt.Toolkit;
 import java.awt.datatransfer.StringSelection;
+import java.io.File;
+import java.io.IOException;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -117,6 +120,20 @@ final class Dialogs {
 
   void showMessage(Component parent, String message) {
     JOptionPane.showMessageDialog(parent, message, text("menu"), JOptionPane.WARNING_MESSAGE);
+  }
+
+  boolean confirm(Component parent, String message) {
+    return JOptionPane.showConfirmDialog(parent, message, text("menu"), JOptionPane.YES_NO_OPTION,
+        JOptionPane.WARNING_MESSAGE) == JOptionPane.YES_OPTION;
+  }
+
+  /** Opens {@code folder} in the file manager; a failure goes to {@code log}. */
+  void openFolder(File folder, SessionLog log) {
+    try {
+      Desktop.getDesktop().open(folder);
+    } catch (IOException | RuntimeException e) {
+      log.add(SessionLog.Severity.WARNING, text("folderNotOpened", folder.getPath(), String.valueOf(e.getMessage())));
+    }
   }
 
   /** Both versions and where to get the plug-in, as text that can be selected and copied. */

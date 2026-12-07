@@ -7,6 +7,8 @@ import com.eteks.sweethome3d.model.UserPreferences;
 import com.eteks.sweethome3d.plugin.Plugin;
 import com.eteks.sweethome3d.plugin.PluginAction;
 import com.eteks.sweethome3d.viewcontroller.HomeView.ActionType;
+import java.awt.BorderLayout;
+import java.awt.Container;
 import java.awt.EventQueue;
 import java.awt.Window;
 import java.beans.PropertyChangeListener;
@@ -17,10 +19,13 @@ import java.net.InetSocketAddress;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Executor;
+import java.util.function.IntConsumer;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JOptionPane;
+import javax.swing.JRootPane;
 import javax.swing.SwingUtilities;
 import sh3drealtime.session.Bye;
 import sh3drealtime.session.Guest;
@@ -50,6 +55,8 @@ public class RealtimePlugin extends Plugin {
   LocalCopy localCopy;
   /** Shown from the creation of a guest window until its arrival is applied or abandoned. */
   private JDialog progress;
+  /** At the bottom of the window during its session, with its "Session" window and session log. */
+  private SessionBar bar;
   private boolean destroyed;
 
   public RealtimePlugin() {
@@ -68,7 +75,11 @@ public class RealtimePlugin extends Plugin {
       }
     });
     join = action(() -> askJoin(null, null));
-    leave = action(this::endGuestSession);
+    leave = action(() -> {
+      if (dialogs.confirm(window(), dialogs.text("leaveConfirm", localCopy.path())) && joined) {
+        endGuestSession();
+      }
+    });
     updateActions();
     languageListener = event -> updateActions();
     getUserPreferences().addPropertyChangeListener(UserPreferences.Property.LANGUAGE, languageListener);
@@ -104,9 +115,9 @@ public class RealtimePlugin extends Plugin {
       localCopy = null;
     }
     if (host != null) {
-      host.close();
-      host = null;
+      closeHost();
     }
+    endSession();
     if (progress != null) {
       progress.dispose();
       progress = null;
@@ -118,12 +129,33 @@ public class RealtimePlugin extends Plugin {
   }
 
   /**
-   * Opens this window's home to the network with {@code password}, empty for none, and returns the port opened,
-   * {@code port} unless 0.
+   * Opens this window's home to the network, the host taking part as {@code name}, with {@code password}, empty for
+   * none, and returns the port opened, {@code port} unless 0.
    */
-  int openToNetwork(int port, String password) throws IOException {
-    host = Host.open(getHome(), getUserPreferences(), EDT, null, port, version(), password,
-        modifiedFlag::remoteApplied);
+  int openToNetwork(int port, String name, String password) throws IOException {
+    host = Host.open(getHome(), getUserPreferences(), EDT, null, port, version(), name, password,
+        new Host.Listener() {
+          @Override
+          public void remoteApplied() {
+            modifiedFlag.remoteApplied();
+          }
+
+          @Override
+          public void arrived(int id, String name) {
+            presence(dialogs.text("arrived", name));
+          }
+
+          @Override
+          public void departed(int id, String name, Bye reason) {
+            presence(dialogs.text("departed." + reason, name));
+          }
+        });
+    String home = getHome().getName() == null ? dialogs.text("sharedHome")
+        : new File(getHome().getName()).getName().replaceFirst("(?i)\\.sh3d$", "");
+    startSession(new File(SessionLog.folder(), home + " " + LocalCopy.TIME.format(LocalDateTime.now()) + ".log"),
+        host::exclude);
+    log(SessionLog.Severity.INFO, dialogs.text("opened", String.valueOf(host.port())));
+    updateSession();
     updateActions();
     return host.port();
   }
@@ -148,7 +180,7 @@ public class RealtimePlugin extends Plugin {
     String error = null;
     while (dialogs.askOpen(window(), settings, error)) {
       try {
-        openToNetwork(settings.port, settings.password);
+        openToNetwork(settings.port, settings.name, settings.password);
       } catch (IOException e) {
         error = dialogs.text("portUnavailable", String.valueOf(settings.port), e.getLocalizedMessage());
         continue;
@@ -160,9 +192,18 @@ public class RealtimePlugin extends Plugin {
   }
 
   private void closeToNetwork() {
+    int guests = host.participants().size() - 1;
+    if (guests == 0 || dialogs.confirm(window(), dialogs.text("closeConfirm", guests)) && host != null) {
+      closeHost();
+      updateActions();
+    }
+  }
+
+  private void closeHost() {
     host.close();
     host = null;
-    updateActions();
+    log(SessionLog.Severity.INFO, dialogs.text("closed"));
+    endSession();
   }
 
   private void askJoin(String address, String error) {
@@ -209,6 +250,9 @@ public class RealtimePlugin extends Plugin {
           joined = true;
           updateActions();
           startLocalCopy(hostFileName);
+          if (guest != null) {
+            startGuestSession(arrival);
+          }
         }
       }
 
@@ -217,9 +261,13 @@ public class RealtimePlugin extends Plugin {
         guest = null;
         if (joined) {
           joined = false;
+          String path = localCopy.path();
           endLocalCopy();
+          String cause = dialogs.text("end." + reason);
+          log(SessionLog.Severity.WARNING, cause);
+          endSession();
           updateActions();
-          dialogs.showMessage(window(), dialogs.text(reason == Bye.LEFT ? "hostLeft" : "sessionLost"));
+          dialogs.showMessage(window(), dialogs.text("sessionEnded", cause, path));
         } else if (progress != null) {
           abandon();
           if (reason == Bye.WRONG_PASSWORD) {
@@ -243,6 +291,16 @@ public class RealtimePlugin extends Plugin {
       public void remoteApplied() {
         modifiedFlag.remoteApplied();
       }
+
+      @Override
+      public void arrived(int id, String name) {
+        presence(dialogs.text("arrived", name));
+      }
+
+      @Override
+      public void departed(int id, String name, Bye reason) {
+        presence(dialogs.text("departed." + reason, name));
+      }
     };
     Thread connect = new Thread(() -> {
       try {
@@ -254,6 +312,9 @@ public class RealtimePlugin extends Plugin {
             connected.close();
           } else {
             guest = connected;
+            if (joined) {
+              startGuestSession(arrival);
+            }
           }
         });
       } catch (IOException e) {
@@ -286,6 +347,72 @@ public class RealtimePlugin extends Plugin {
     getUserPreferences().setRecentHomes(recentHomes);
   }
 
+  /** Once both joined and connected, in either order. */
+  private void startGuestSession(Arrival arrival) {
+    String copy = new File(localCopy.path()).getName().replaceFirst("(?i)\\.sh3d$", "");
+    startSession(new File(SessionLog.folder(), copy + ".log"), null);
+    SessionLog log = bar.window.log;
+    SessionBar bar = this.bar;
+    log.add(SessionLog.Severity.INFO, dialogs.text("connected", guest.participants().get(Host.ID), arrival.text()));
+    LocalCopy localCopy = this.localCopy;
+    // Also after the session: its last write is logged.
+    localCopy.onWritten(() -> {
+      Throwable failure = localCopy.failure();
+      if (failure == null) {
+        log.add(SessionLog.Severity.INFO, dialogs.text("copyWritten", localCopy.path()));
+      } else {
+        log.add(SessionLog.Severity.ERROR,
+            dialogs.text("copyFailed", localCopy.path(), String.valueOf(failure.getMessage())));
+      }
+      bar.localCopy(localCopy.path(), failure);
+    });
+    bar.localCopy(localCopy.path(), localCopy.failure());
+    updateSession();
+  }
+
+  /** Shows the session bar, whose session log is appended to {@code logFile}. */
+  private void startSession(File logFile, IntConsumer exclude) {
+    bar = new SessionBar(dialogs, new SessionWindow(window(), dialogs, new SessionLog(logFile), exclude));
+    Container content = ((JRootPane) getHomeController().getView()).getContentPane();
+    content.add(bar, BorderLayout.SOUTH);
+    content.revalidate();
+  }
+
+  private void endSession() {
+    if (bar != null) {
+      bar.dispose();
+      Container content = bar.getParent();
+      content.remove(bar);
+      content.revalidate();
+      content.repaint();
+      bar = null;
+    }
+  }
+
+  private SessionLog.Entry log(SessionLog.Severity severity, String text) {
+    return bar == null ? null : bar.window.log.add(severity, text);
+  }
+
+  /** An arrival or a departure of another participant. */
+  private void presence(String text) {
+    if (bar != null) {
+      bar.signal(log(SessionLog.Severity.INFO, text));
+      updateSession();
+    }
+  }
+
+  private void updateSession() {
+    if (host != null) {
+      Map<Integer, String> participants = host.participants();
+      bar.role(dialogs.text("hostRole", participants.size()));
+      bar.window.participants(participants, Host.ID);
+    } else {
+      Map<Integer, String> participants = guest.participants();
+      bar.role(dialogs.text("guestRole", participants.get(Host.ID)));
+      bar.window.participants(participants, guest.id());
+    }
+  }
+
   private void endLocalCopy() {
     if (localCopy != null) {
       localCopy.end();
@@ -310,7 +437,9 @@ public class RealtimePlugin extends Plugin {
       guest = null;
     }
     joined = false;
+    log(SessionLog.Severity.INFO, dialogs.text("left"));
     endLocalCopy();
+    endSession();
     updateActions();
   }
 

@@ -8,7 +8,9 @@ public enum Bye {
   LEFT,
   /** The guest could not keep up with what the host sends. */
   SLOW,
-  WRONG_PASSWORD;
+  WRONG_PASSWORD,
+  /** The host excluded the guest, who doesn't come back on its own. */
+  EXCLUDED;
 
   static Bye of(int code) {
     return code >= 0 && code < values().length ? values()[code] : LOST;
