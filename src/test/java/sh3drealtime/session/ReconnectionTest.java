@@ -216,6 +216,39 @@ class ReconnectionTest {
   }
 
   @Test
+  void aPairMovedAwayThenBackDuringACutTakesTheMoveOthersMadeMeanwhile() throws Exception {
+    try (SessionHarness session = SessionHarness.start(0, host -> {
+      HomePieceOfFurniture chair = host.newPiece(CHAIR);
+      chair.setX(20);
+      host.home.addPieceOfFurniture(chair);
+    })) {
+      String id = session.host().call(home -> home.getFurniture().get(0).getId());
+      SessionHarness.Participant guest = session.joinThroughLink();
+      session.awaitCalm();
+
+      // Sent, never received by the host.
+      guest.link.carry(false, false);
+      moveTo(guest, id, 10);
+      Thread.sleep(3 * Protocol.FLUSH_MS);
+      guest.link.down();
+      guest.awaitEvents(2);
+      moveTo(guest, id, 20);
+      session.host().edit(home -> piece(home, id).setX(50));
+      Thread.sleep(3 * Protocol.FLUSH_MS);
+
+      guest.link.up();
+      assertEquals("reconnected", guest.awaitEvents(3).get(2));
+      session.awaitCalm();
+
+      for (SessionHarness.Participant participant : session.participants()) {
+        assertEquals(50, participant.piece(id).getX(), "back to the value before the cut: not sent again, at "
+            + participant.name);
+      }
+      assertAllEqual(session.fingerprints());
+    }
+  }
+
+  @Test
   void aGuestReconnectingToAHomeReopenedToTheNetworkEndsItsSession() throws Exception {
     try (SessionHarness session =
         SessionHarness.start(0, host -> host.home.addPieceOfFurniture(host.newPiece(CHAIR)))) {
