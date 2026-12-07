@@ -27,6 +27,7 @@ import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.stream.Collectors;
@@ -192,6 +193,9 @@ class HomeAndLevelsTest {
         });
       }
       assertAllEqual(session.fingerprints());
+      int deleter = session.guest(1).id();
+      assertEquals(new HashSet<>(Arrays.asList("lost chair " + deleter, "lost stool " + deleter)),
+          session.guest(2).call(home -> new HashSet<>(session.guest(2).conflicts)), "one per piece, the chair put back");
     }
   }
 

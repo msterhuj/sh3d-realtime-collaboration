@@ -3,16 +3,22 @@ package sh3drealtime;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Cursor;
+import java.awt.Graphics2D;
+import java.awt.Image;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.awt.image.BufferedImage;
 import java.io.File;
 import javax.swing.BorderFactory;
+import javax.swing.Icon;
+import javax.swing.ImageIcon;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.Timer;
+import javax.swing.UIManager;
 import javax.swing.event.ListDataEvent;
 import javax.swing.event.ListDataListener;
 
@@ -31,7 +37,7 @@ final class SessionBar extends JPanel {
   private final Dialogs dialogs;
   private final Color normal = localCopy.getForeground();
   private final Timer clock = new Timer(1_000, event -> showElapsed());
-  private final Timer infoTimer = new Timer(INFO_MS, event -> signal(null));
+  final Timer infoTimer = new Timer(INFO_MS, event -> signal(null));
   private long reconnectingSince;
   private SessionLog.Entry signalled;
   private int unread;
@@ -114,6 +120,7 @@ final class SessionBar extends JPanel {
     infoTimer.stop();
     signalled = entry;
     signal.setText(entry == null ? "" : entry.text);
+    signal.setIcon(entry == null ? null : icon(entry.severity));
     signal.setForeground(entry == null || entry.severity == SessionLog.Severity.INFO ? normal
         : entry.severity == SessionLog.Severity.WARNING ? SessionWindow.WARNING : SessionWindow.ERROR);
     if (entry != null && entry.severity == SessionLog.Severity.INFO) {
@@ -125,6 +132,21 @@ final class SessionBar extends JPanel {
     clock.stop();
     infoTimer.stop();
     window.dispose();
+  }
+
+  /** The option pane's icon of {@code severity}, at the height of the text. */
+  private Icon icon(SessionLog.Severity severity) {
+    Icon icon = UIManager.getIcon(severity == SessionLog.Severity.INFO ? "OptionPane.informationIcon"
+        : severity == SessionLog.Severity.WARNING ? "OptionPane.warningIcon" : "OptionPane.errorIcon");
+    if (icon == null) {
+      return null;
+    }
+    BufferedImage image = new BufferedImage(icon.getIconWidth(), icon.getIconHeight(), BufferedImage.TYPE_INT_ARGB);
+    Graphics2D graphics = image.createGraphics();
+    icon.paintIcon(null, graphics, 0, 0);
+    graphics.dispose();
+    int size = signal.getFontMetrics(signal.getFont()).getHeight();
+    return new ImageIcon(image.getScaledInstance(size, size, Image.SCALE_SMOOTH));
   }
 
   private void showElapsed() {

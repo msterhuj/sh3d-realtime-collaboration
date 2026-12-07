@@ -129,6 +129,29 @@ class CreationDeletionTest {
   }
 
   @Test
+  void aMoverIsToldOnceThatWhoDeletedThePieceItKeptMoving() throws Exception {
+    try (SessionHarness session = SessionHarness.start(2, host -> host.home.addPieceOfFurniture(host.newPiece(CHAIR)))) {
+      SessionHarness.Participant mover = session.guest(2);
+      String id = mover.call(home -> home.getFurniture().get(0).getId());
+      CountDownLatch release = session.host().hold(home -> {});
+      session.guest(1).edit(home -> home.deletePieceOfFurniture(home.getFurniture().get(0)));
+      Thread.sleep(QUEUED_MS);
+      for (int x = 99; x < 102; x++) {
+        float moved = x;
+        mover.edit(home -> home.getFurniture().get(0).setX(moved));
+        Thread.sleep(QUEUED_MS);
+      }
+      release.countDown();
+      session.awaitCalm();
+
+      assertEquals(Collections.singletonList("lost " + id + " " + session.guest(1).id()),
+          mover.call(home -> new ArrayList<>(mover.conflicts)));
+      assertEquals(Collections.nCopies(3, "refused " + mover.id() + " 1"),
+          session.host().call(home -> new ArrayList<>(session.host().conflicts)));
+    }
+  }
+
+  @Test
   void aDuplicateIdIsRefusedAndTheSenderReplacesItsDuplicate() throws Exception {
     try (SessionHarness session = SessionHarness.start(2, host -> {})) {
       CountDownLatch release = session.host().hold(home -> {});
@@ -157,6 +180,8 @@ class CreationDeletionTest {
         assertEquals(600, moved.getY(), participant.name);
       }
       assertAllEqual(session.fingerprints());
+      assertEquals(Arrays.asList("duplicate kept", "duplicate moved"),
+          session.guest(2).call(home -> new ArrayList<>(session.guest(2).conflicts)));
     }
   }
 

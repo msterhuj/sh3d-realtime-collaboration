@@ -61,7 +61,7 @@ public final class Guest {
   private static final Logger LOGGER = Logger.getLogger(Guest.class.getName());
 
   /** Called on the executor standing in for the EDT. None is called after {@link Guest#close}. */
-  public interface Listener extends SyncedHome.ModalWindows {
+  public interface Listener extends SyncedHome.ModalWindows, SyncedHome.Conflicts {
     /**
      * The full state is applied: the session starts. {@code hostFileName}, received from the network, is the name of
      * the host's file without folder nor extension, empty if never saved.
@@ -532,7 +532,7 @@ public final class Guest {
       } else {
         apply(run, authors);
         flush();
-        synced.align(received.ops, received.opId);
+        synced.align(received.ops, received.opId, listener);
         listener.remoteApplied();
       }
     }

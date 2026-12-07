@@ -45,6 +45,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import javax.swing.undo.UndoManager;
 import javax.swing.undo.UndoableEditSupport;
+import sh3drealtime.content.ContentCheck;
 import sh3drealtime.sync.UndoOutcome;
 
 /**
@@ -106,13 +107,23 @@ final class SessionHarness implements AutoCloseable {
               }
 
               @Override
-              public void editedUnderModalWindow(Object object) {
-                host.underModalWindow("edited", object);
+              public void editedUnderModalWindow(Object object, int author) {
+                host.underModalWindow("edited", object, author);
               }
 
               @Override
-              public void deletedUnderModalWindow(Object object) {
-                host.underModalWindow("deleted", object);
+              public void deletedUnderModalWindow(Object object, int author) {
+                host.underModalWindow("deleted", object, author);
+              }
+
+              @Override
+              public void operationsRefused(int guest, int count) {
+                host.conflicts.add("refused " + guest + " " + count);
+              }
+
+              @Override
+              public void contentRefused(int guest, ContentCheck.Refusal refusal) {
+                host.conflicts.add("content refused " + guest + " " + refusal.reason);
               }
             });
       } catch (IOException e) {
@@ -252,13 +263,23 @@ final class SessionHarness implements AutoCloseable {
               }
 
               @Override
-              public void editedUnderModalWindow(Object object) {
-                guest.underModalWindow("edited", object);
+              public void editedUnderModalWindow(Object object, int author) {
+                guest.underModalWindow("edited", object, author);
               }
 
               @Override
-              public void deletedUnderModalWindow(Object object) {
-                guest.underModalWindow("deleted", object);
+              public void deletedUnderModalWindow(Object object, int author) {
+                guest.underModalWindow("deleted", object, author);
+              }
+
+              @Override
+              public void conflictLost(Object object, int author) {
+                guest.conflicts.add("lost " + ((HomeObject) object).getId() + " " + author);
+              }
+
+              @Override
+              public void duplicateRefused(Object object) {
+                guest.conflicts.add("duplicate " + ((HomeObject) object).getId());
               }
             });
       } catch (IOException e) {
@@ -411,8 +432,16 @@ final class SessionHarness implements AutoCloseable {
     Link link;
     /** Whether a modal window is shown, as the plug-in senses it; touched on its executor only. */
     boolean modal;
-    /** What happened under a modal window, as {@code edited <id>} or {@code deleted <id>}; on its executor only. */
+    /**
+     * What happened under a modal window, as {@code edited <id> <author>} or {@code deleted <id> <author>}; on its
+     * executor only.
+     */
     final List<String> windowEvents = new ArrayList<>();
+    /**
+     * Conflicts told: at a guest {@code lost <id> <author>} and {@code duplicate <id>}, at the host
+     * {@code refused <guest> <count>} and {@code content refused <guest> <reason>}; on its executor only.
+     */
+    final List<String> conflicts = new ArrayList<>();
     /** Undoable edits of this participant's controllers; touched on its executor only. */
     final UndoableEditSupport undoSupport = new UndoableEditSupport();
     private final UndoManager undoManager = new UndoManager();
@@ -479,9 +508,9 @@ final class SessionHarness implements AutoCloseable {
       }
     }
 
-    private void underModalWindow(String what, Object object) {
+    private void underModalWindow(String what, Object object, int author) {
       windowEvents.add(what + " " + (object instanceof HomeObject ? ((HomeObject) object).getId()
-          : object.getClass().getSimpleName()));
+          : object.getClass().getSimpleName()) + " " + author);
     }
 
     /** Waits until this guest has had {@code count} notifications, and returns them all. */
