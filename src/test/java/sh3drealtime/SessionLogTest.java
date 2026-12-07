@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test;
 class SessionLogTest {
   @Test
   void keepsTheLast1000LinesAndAppendsEveryLineToItsFile() throws Exception {
-    File file = new File(Files.createTempDirectory("sh3drealtime-log").toFile(), "Journaux/Villa 2026-12-07 14h03.log");
+    File file = new File(Files.createTempDirectory("sh3drealtime-log").toFile(), "Logs/Villa 2026-12-07 14h03.log");
     SessionLog log = new SessionLog(file);
 
     for (int i = 1; i <= 1001; i++) {

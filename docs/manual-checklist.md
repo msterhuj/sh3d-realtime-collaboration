@@ -97,7 +97,7 @@ Faulty content to import: an `.obj` file starting with `<!DOCTYPE x>` (refused `
 - [ ] The "Session" button opens a non-modal window (the plan stays editable behind it); a second click brings back the same window, never a second one; each window in session has its own.
 - [ ] Participants: the host first, marked "(host)"; your own line carries "(you)"; two guests named "Bob" appear as "Bob" and "Bob (2)" for all participants.
 - [ ] Below the participants, the session log: opening to the network or arrival at the host, arrivals, departures, local copy writes, one timestamped line each; warnings in orange, errors in red.
-- [ ] "Copy" puts the whole log in the clipboard; "Open folder" opens `Documents/Sweet Home 3D Realtime/Journaux`, which contains `<home name> <YYYY-MM-DD HHhMM>.log` (at the guest, the same name as their local copy) with the same lines, and which remains after the session.
+- [ ] "Copy" puts the whole log in the clipboard; "Open folder" opens `Documents/Sweet Home 3D Realtime/Logs`, which contains `<home name> <YYYY-MM-DD HHhMM>.log` (at the guest, the same name as their local copy) with the same lines, and which remains after the session.
 - [ ] At the host, "Exclude" is disabled as long as no guest is selected, absent at the guest. Excluding Bob asks for confirmation; "Yes": at Bob, a dialog says the host excluded him and gives his local copy's path, his window stays open as an ordinary home, without reconnecting; at the host and the other guests, "Bob was excluded" in the log.
 - [ ] Bob can "Join" again after being excluded.
 

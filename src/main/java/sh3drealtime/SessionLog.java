@@ -53,9 +53,9 @@ final class SessionLog extends AbstractListModel<SessionLog.Entry> {
     this.file = file;
   }
 
-  /** {@code Documents/Sweet Home 3D Realtime/Journaux}. */
+  /** {@code Documents/Sweet Home 3D Realtime/Logs}. */
   static File folder() {
-    return new File(LocalCopy.folder(), "Journaux");
+    return new File(LocalCopy.folder(), "Logs");
   }
 
   File file() {

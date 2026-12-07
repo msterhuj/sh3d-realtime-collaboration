@@ -40,7 +40,7 @@ During the session, the guest keeps a local copy of the home in `Documents/Sweet
 - Everything the `.sh3d` saves is synchronized. Selection, displayed level, zoom and camera stay each participant's own.
 - Two concurrent changes to the same property of an object (its position, its color…) are settled as a whole: the last one received by the host wins, and a deletion wins over a change.
 - Ctrl+Z only undoes your own changes.
-- The bar at the bottom of the window shows your role and the connection state. The "Session" button opens the list of participants and the session log, also kept in `Documents/Sweet Home 3D Realtime/Journaux`.
+- The bar at the bottom of the window shows your role and the connection state. The "Session" button opens the list of participants and the session log, also kept in `Documents/Sweet Home 3D Realtime/Logs`.
 
 ## Network
 

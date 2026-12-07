@@ -501,7 +501,7 @@ class SessionWindowsTest {
     String joined = "Joined Alice at 127.0.0.1:" + port;
     assertTrue(onEdt(() -> window.log.text()).contains(joined), onEdt(() -> window.log.text()));
     File logFile = onEdt(() -> window.log.file());
-    assertEquals(new File(new File(System.getProperty("user.home"), "Sweet Home 3D Realtime"), "Journaux"),
+    assertEquals(new File(new File(System.getProperty("user.home"), "Sweet Home 3D Realtime"), "Logs"),
         logFile.getParentFile());
     assertEquals(new File(onEdt(secondBob::getName)).getName().replace(".sh3d", ".log"), logFile.getName());
     assertTrue(new String(Files.readAllBytes(logFile.toPath()), "UTF-8").contains(joined));

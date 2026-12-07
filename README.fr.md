@@ -40,7 +40,7 @@ Pendant la session, l'invité garde une copie locale de la maison dans `Document
 - Tout ce que le `.sh3d` enregistre est synchronisé. La sélection, le niveau affiché, le zoom et la caméra restent propres à chacun.
 - Deux modifications concurrentes d'une même propriété d'un objet (sa position, sa couleur…) se tranchent en bloc : la dernière reçue par l'hôte l'emporte, et une suppression l'emporte sur une modification.
 - Ctrl+Z n'annule que ses propres modifications.
-- La barre en bas de la fenêtre montre son rôle et l'état de la connexion. Le bouton « Session » ouvre la liste des participants et le journal de session, aussi conservé dans `Documents/Sweet Home 3D Realtime/Journaux`.
+- La barre en bas de la fenêtre montre son rôle et l'état de la connexion. Le bouton « Session » ouvre la liste des participants et le journal de session, aussi conservé dans `Documents/Sweet Home 3D Realtime/Logs`.
 
 ## Réseau
 
