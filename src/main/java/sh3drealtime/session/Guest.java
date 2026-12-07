@@ -38,8 +38,11 @@ public final class Guest {
 
   /** Called on the executor standing in for the EDT. */
   public interface Listener {
-    /** The full state is applied: the session starts. */
-    void joined();
+    /**
+     * The full state is applied: the session starts. {@code hostFileName}, received from the network, is the name of
+     * the host's file without folder nor extension, empty if never saved.
+     */
+    void joined(String hostFileName);
 
     /** The link is lost, before or after {@link #joined}. Not called after {@link Guest#close}. */
     void closed();
@@ -60,6 +63,7 @@ public final class Guest {
   private long lastOpId;
   private long lastSeq = -1;
   private boolean stateReceived;
+  private String hostFileName;
   private boolean joined;
   private boolean closed;
 
@@ -150,6 +154,7 @@ public final class Guest {
         } else if (tag == STATE && participantId != 0 && !stateReceived) {
           stateReceived = true;
           long seq = in.readLong();
+          hostFileName = in.readUTF();
           waiting.add(new Received(tag, seq, 0, 0, Codec.readOps(in)));
         } else if (tag == BATCH && stateReceived) {
           long seq = in.readLong();
@@ -207,7 +212,7 @@ public final class Guest {
         if (!received.ops.isEmpty()) {
           listener.remoteApplied();
         }
-        listener.joined();
+        listener.joined(hostFileName);
       } else if (received.tag == BATCH) {
         lastSeq = received.seq;
         if (received.origin == participantId) {

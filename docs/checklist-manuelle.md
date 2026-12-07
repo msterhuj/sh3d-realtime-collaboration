@@ -52,6 +52,15 @@ Sweet Home 3D installé par l'installeur Windows 32 bits (Java 8 embarqué), hô
 - [ ] « Annuler » pendant la progression ferme la nouvelle fenêtre avec un message ; la fenêtre d'origine est intacte.
 - [ ] Fermer la fenêtre de l'hôte pendant qu'un invité est connecté : l'invité garde une fenêtre ordinaire et un message l'avertit.
 
+### Copie locale de l'invité
+
+- [ ] À l'arrivée, le titre de la fenêtre de l'invité est `<nom du fichier de l'hôte> <AAAA-MM-JJ HHhMM>` (« Maison partagée » si l'hôte n'a jamais enregistré), le fichier existe dans `Documents/Sweet Home 3D Realtime` (sous Windows, le dossier Documents de l'utilisateur) et figure en tête des maisons récentes ; deux arrivées dans la même minute donnent ` (2)`.
+- [ ] Ctrl+S chez l'invité enregistre la copie locale sans dialogue ; « Enregistrer sous » la déplace : la copie suivante va au nouveau chemin.
+- [ ] Quitter la session, puis fermer la fenêtre sans enregistrer : la copie locale contient les dernières modifications ; rouverte, c'est une maison ordinaire.
+- [ ] Fermer la fenêtre de l'invité (ou quitter Sweet Home 3D) en répondant « Ne pas enregistrer » : la copie locale contient quand même les dernières modifications.
+- [ ] Rendre le dossier non inscriptible pendant la session : la maison reste marquée modifiée et l'écriture reprend 5 min après qu'il redevient inscriptible.
+- [ ] Après un arrêt forcé de Sweet Home 3D pendant une session, la récupération automatique rouvre la maison de l'invité au nom de sa copie locale, « [Récupéré] », hors session.
+
 ### Barre de session
 
 _À compléter._

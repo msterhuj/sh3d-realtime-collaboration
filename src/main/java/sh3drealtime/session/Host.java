@@ -14,6 +14,7 @@ import static sh3drealtime.session.Protocol.WELCOME;
 import com.eteks.sweethome3d.model.Home;
 import com.eteks.sweethome3d.model.UserPreferences;
 import java.io.DataInputStream;
+import java.io.File;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
@@ -41,6 +42,7 @@ public final class Host {
     void remoteApplied();
   }
 
+  private final Home home;
   private final SyncedHome synced;
   private final Contents contents;
   private final Executor edt;
@@ -54,6 +56,7 @@ public final class Host {
   private boolean closed;
 
   private Host(Home home, UserPreferences preferences, Executor edt, ServerSocket server, Listener listener) {
+    this.home = home;
     this.synced = new SyncedHome(home, preferences);
     this.contents = new Contents(preferences, edt, this::contentReceived);
     this.edt = edt;
@@ -248,8 +251,10 @@ public final class Host {
     guest.id = ++lastParticipantId;
     guest.connection.send(Protocol.frame(WELCOME, out -> out.writeInt(guest.id)));
     List<Op> state = synced.fullState();
+    String fileName = home.getName() == null ? "" : new File(home.getName()).getName().replaceFirst("(?i)\\.sh3d$", "");
     contents.send(guest.peer, state, Protocol.frame(STATE, out -> {
       out.writeLong(seq);
+      out.writeUTF(fileName);
       Codec.writeOps(out, state);
     }));
     guests.add(guest);

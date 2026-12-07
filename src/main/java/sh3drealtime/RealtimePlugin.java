@@ -1,6 +1,8 @@
 package sh3drealtime;
 
 import com.eteks.sweethome3d.io.FileUserPreferences;
+import com.eteks.sweethome3d.io.HomeFileRecorder;
+import com.eteks.sweethome3d.model.Home;
 import com.eteks.sweethome3d.model.UserPreferences;
 import com.eteks.sweethome3d.plugin.Plugin;
 import com.eteks.sweethome3d.plugin.PluginAction;
@@ -12,6 +14,9 @@ import java.io.File;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.Executor;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
@@ -39,6 +44,8 @@ public class RealtimePlugin extends Plugin {
   private Host host;
   private Guest guest;
   private boolean joined;
+  /** In a guest window, from its arrival to the end of its session. */
+  LocalCopy localCopy;
   /** Shown from the creation of a guest window until its arrival is applied or abandoned. */
   private JDialog progress;
   private boolean destroyed;
@@ -90,6 +97,10 @@ public class RealtimePlugin extends Plugin {
     destroyed = true;
     getUserPreferences().removePropertyChangeListener(UserPreferences.Property.LANGUAGE, languageListener);
     modifiedFlag.close();
+    if (localCopy != null) {
+      localCopy.endAndWait();
+      localCopy = null;
+    }
     if (host != null) {
       host.close();
       host = null;
@@ -172,12 +183,13 @@ public class RealtimePlugin extends Plugin {
     });
     Guest.Listener listener = new Guest.Listener() {
       @Override
-      public void joined() {
+      public void joined(String hostFileName) {
         if (progress != null) {
           progress.dispose();
           progress = null;
           joined = true;
           updateActions();
+          startLocalCopy(hostFileName);
         }
       }
 
@@ -186,6 +198,7 @@ public class RealtimePlugin extends Plugin {
         guest = null;
         if (joined) {
           joined = false;
+          endLocalCopy();
           updateActions();
           dialogs.showMessage(window(), dialogs.text("sessionLost"));
         } else if (progress != null) {
@@ -229,6 +242,29 @@ public class RealtimePlugin extends Plugin {
     progress.setVisible(true);
   }
 
+  /** Names the home after its local copy, which it then writes like a home saved by the user. */
+  private void startLocalCopy(String hostFileName) {
+    Home home = getHome();
+    String name = LocalCopy.reserve(LocalCopy.folder(), hostFileName, dialogs.text("sharedHome"), LocalDateTime.now())
+        .getPath();
+    home.setName(name);
+    // The recorder of Sweet Home 3D's "Save", which a plug-in can't reach.
+    localCopy = new LocalCopy(home, new HomeFileRecorder(0, false, getUserPreferences(), false, true, true),
+        modifiedFlag::mark);
+    localCopy.write();
+    List<String> recentHomes = new ArrayList<>(getUserPreferences().getRecentHomes());
+    recentHomes.remove(name);
+    recentHomes.add(0, name);
+    getUserPreferences().setRecentHomes(recentHomes);
+  }
+
+  private void endLocalCopy() {
+    if (localCopy != null) {
+      localCopy.end();
+      localCopy = null;
+    }
+  }
+
   /** Closes the window of an arrival that won't complete. */
   private void abandon() {
     progress.dispose();
@@ -246,6 +282,7 @@ public class RealtimePlugin extends Plugin {
       guest = null;
     }
     joined = false;
+    endLocalCopy();
     updateActions();
   }
 

@@ -71,7 +71,8 @@ final class SessionHarness implements AutoCloseable {
         return Guest.join(home, guest.preferences, guest.executor, InetAddress.getLoopbackAddress(),
             hostSession.port(), guest.name, new Guest.Listener() {
               @Override
-              public void joined() {
+              public void joined(String hostFileName) {
+                guest.hostFileName = hostFileName;
                 guest.events.add("joined");
               }
 
@@ -185,6 +186,8 @@ final class SessionHarness implements AutoCloseable {
     final List<String> events = new ArrayList<>();
     /** Remote changes applied to this participant's home; touched on its executor only. */
     int remoteApplications;
+    /** As received by a guest at its arrival; touched on its executor only. */
+    String hostFileName;
     private Guest guestSession;
 
     private Participant(String name) {
