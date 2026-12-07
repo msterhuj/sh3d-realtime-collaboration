@@ -120,7 +120,7 @@ public final class Host {
     this.password = password;
     this.home = home;
     this.synced = new SyncedHome(home, preferences, listener);
-    this.contents = new Contents(preferences, edt, new Contents.Budget(), new Contents.Events() {
+    this.contents = new Contents(preferences, edt, new Contents.Events() {
       @Override
       public void settled() {
         contentSettled();

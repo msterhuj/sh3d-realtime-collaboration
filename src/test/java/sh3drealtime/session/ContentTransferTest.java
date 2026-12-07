@@ -86,7 +86,7 @@ class ContentTransferTest {
       session.awaitCalm();
 
       assertEquals(sorted(hex(digest(model)), hex(digest(otherChairModel)), hex(digest(icon))),
-          sorted(session.hostRequests().toArray(new String[0])));
+          sorted(session.requests(session.host()).toArray(new String[0])));
       assertAllEqual(session.fingerprints());
     }
   }
@@ -131,6 +131,17 @@ class ContentTransferTest {
       put(out, "box/wood.png", texture);
     }
     return new TemporaryURLContent(new java.net.URL("jar:" + zip.toURI().toURL() + "!/box/box.obj"));
+  }
+
+  /** A model of empty entries named {@code names}, the first its primary. */
+  static Content zip(List<String> names) throws IOException {
+    File zip = Files.createTempFile("import", ".zip").toFile();
+    try (ZipOutputStream out = new ZipOutputStream(new FileOutputStream(zip))) {
+      for (String name : names) {
+        put(out, name, new byte[0]);
+      }
+    }
+    return new TemporaryURLContent(new java.net.URL("jar:" + zip.toURI().toURL() + "!/" + names.get(0)));
   }
 
   private static Content imageFile() throws IOException {

@@ -165,7 +165,7 @@ public final class Guest {
   private Guest(UserPreferences preferences, Executor edt, InetAddress address, int port, Version version,
       String displayName, String password) {
     this.preferences = preferences;
-    this.contents = new Contents(preferences, edt, null, new Contents.Events() {
+    this.contents = new Contents(preferences, edt, new Contents.Events() {
       @Override
       public void settled() {
         contentReceived();
@@ -289,6 +289,14 @@ public final class Guest {
 
   long lastSeq() {
     return lastSeq;
+  }
+
+  Contents.Budget budget() {
+    return contents.budget;
+  }
+
+  List<String> requests() {
+    return contents.requests();
   }
 
   void checksOwn(boolean checks) {
