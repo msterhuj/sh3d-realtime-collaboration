@@ -76,12 +76,7 @@ Don't go beyond the computer's physical memory. These settings come from the [Sw
 
 ### Was this plug-in written with AI?
 
-Yes. I created it for a personal need: working with others on the same Sweet Home 3D plan.
-
-- **From me**: the idea, the architecture and the design choices (the host is the source of truth, last write wins per property group, Ctrl+Z only undoes your own actions, received contents are checked…). They are recorded in the [spec](.scratch/sync-temps-reel/spec.md), the [architecture decisions](docs/adr/) and the [glossary](GLOSSARY.md).
-- **From AI**: the implementation, that is the code and the tests, written by Claude (Anthropic) with Claude Code, from this spec and its [tickets](.scratch/sync-temps-reel-v1/issues/).
-
-I review the code and take responsibility for it.
+Yes, for a personal need. The idea and the architecture are mine; the code was written with AI (Claude Code). I review it and take responsibility for it.
 
 ### Are contributions accepted?
 

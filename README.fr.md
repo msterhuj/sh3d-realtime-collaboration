@@ -76,12 +76,7 @@ Ne pas dépasser la mémoire physique de la machine. Ces réglages viennent de l
 
 ### Ce plugin a-t-il été écrit avec une IA ?
 
-Oui. Je l'ai créé pour un besoin personnel : travailler à plusieurs sur le même plan Sweet Home 3D.
-
-- **De moi** : l'idée, l'architecture et les choix de conception (l'hôte fait foi, la dernière écriture gagne par groupe de propriétés, Ctrl+Z n'annule que ses propres actions, les contenus reçus sont contrôlés…). Ils sont consignés dans la [spec](.scratch/sync-temps-reel/spec.md), les [décisions d'architecture](docs/adr/) et le [glossaire](GLOSSARY.md).
-- **De l'IA** : la mise en œuvre, c'est-à-dire le code et les tests, écrits par Claude (Anthropic) avec Claude Code, à partir de cette spec et de ses [tickets](.scratch/sync-temps-reel-v1/issues/).
-
-Je relis le code et j'en assume la responsabilité.
+Oui, pour un besoin personnel. L'idée et l'architecture sont de moi ; le code a été écrit avec une IA (Claude Code). Je le relis et j'en assume la responsabilité.
 
 ### Les contributions sont-elles acceptées ?
 
