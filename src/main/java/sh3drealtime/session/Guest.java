@@ -22,9 +22,11 @@ import com.eteks.sweethome3d.model.Home;
 import com.eteks.sweethome3d.model.UserPreferences;
 import java.io.DataInputStream;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -32,6 +34,7 @@ import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Logger;
@@ -52,13 +55,25 @@ import sh3drealtime.sync.UndoOutcome;
  * {@link #join}, connecting and content chunks runs on the executor standing in for the EDT.
  */
 public final class Guest {
-  static final int CONNECT_TIMEOUT_MS = 10_000;
+  /** Bound of an arrival from connecting to the host's WELCOME, and of each reconnection attempt's connecting. */
+  static final int JOIN_TIMEOUT_MS = 10_000;
   /** Delay before the second reconnection attempt, doubled for each next one up to {@link #MAX_RETRY_MS}. */
   static final long FIRST_RETRY_MS = 2_000;
   static final long MAX_RETRY_MS = 10_000;
   /** Reconnection gives up past this long; not final for tests. */
   static volatile long reconnectWindowMs = 120_000;
   private static final Logger LOGGER = Logger.getLogger(Guest.class.getName());
+
+  /** The host refused this guest's arrival: a wrong password, or another version. */
+  public static final class Refused extends IOException {
+    /** The host's version, null if the password was wrong. */
+    public final Version hostVersion;
+
+    Refused(Version hostVersion) {
+      super(hostVersion == null ? "Wrong password" : "The host runs " + hostVersion);
+      this.hostVersion = hostVersion;
+    }
+  }
 
   /** Called on the executor standing in for the EDT. None is called after {@link Guest#close}. */
   public interface Listener extends SyncedHome.ModalWindows, SyncedHome.Conflicts {
@@ -69,13 +84,10 @@ public final class Guest {
     void joined(String hostFileName);
 
     /**
-     * The session ended, before or after {@link #joined}: the host left, refused the password, or another reason of
-     * {@link Bye} that does not reconnect; {@link Bye#GAVE_UP} after {@link #reconnecting}.
+     * The session ended, before or after {@link #joined}: the host left, or another reason of {@link Bye} that does
+     * not reconnect; {@link Bye#GAVE_UP} after {@link #reconnecting}.
      */
     void closed(Bye reason);
-
-    /** The host runs another {@link Version}: the session ended. */
-    void refused(Version host);
 
     /** Operations of others, a refusal or the full state changed the home. */
     void remoteApplied();
@@ -102,12 +114,19 @@ public final class Guest {
     void contentsRefused(List<RefusedContent> refused);
   }
 
-  private final Home home;
-  private final SyncedHome synced;
+  private final UserPreferences preferences;
   private final Contents contents;
   private final Executor edt;
-  private final Listener listener;
   private final Ticker ticker;
+  /** Counted down at the first WELCOME, or once the arrival failed with {@link #joinFailure}. */
+  private final CountDownLatch welcome = new CountDownLatch(1);
+  private IOException joinFailure;
+  /** Set by {@link #start}. */
+  private Home home;
+  private SyncedHome synced;
+  private Listener listener;
+  /** Why the session ended before {@link #start}, told then. */
+  private Bye endedBeforeStart;
   private final InetAddress address;
   private final int port;
   private final Version version;
@@ -141,10 +160,9 @@ public final class Guest {
   private int divergences;
   private boolean closed;
 
-  private Guest(Home home, UserPreferences preferences, Executor edt, InetAddress address, int port, Version version,
-      String displayName, String password, Listener listener) {
-    this.synced = new SyncedHome(home, preferences, listener);
-    this.home = home;
+  private Guest(UserPreferences preferences, Executor edt, InetAddress address, int port, Version version,
+      String displayName, String password) {
+    this.preferences = preferences;
     this.contents = new Contents(preferences, edt, null, new Contents.Events() {
       @Override
       public void settled() {
@@ -157,7 +175,6 @@ public final class Guest {
       }
     });
     this.edt = edt;
-    this.listener = listener;
     this.address = address;
     this.port = port;
     this.version = version;
@@ -167,12 +184,16 @@ public final class Guest {
   }
 
   /**
-   * Connects to a host, giving up after {@value #CONNECT_TIMEOUT_MS} ms, and joins its shared home into
-   * {@code home}, a new empty home, with {@code password}, empty for none, kept to reconnect. Call from any thread:
-   * it blocks until connected.
+   * Connects to a host and goes through its handshake with {@code password}, empty for none, kept to reconnect; then
+   * {@link #start} receives its shared home. Call off the executor standing in for the EDT: it blocks until welcomed,
+   * {@value #JOIN_TIMEOUT_MS} ms at most.
+   *
+   * @throws Refused if the host refused the password or runs another version
+   * @throws IOException if the host could not be reached, or did not welcome this guest in time
    */
-  public static Guest join(Home home, UserPreferences preferences, Executor edt, InetAddress host, int port,
-      Version version, String displayName, String password, Listener listener) throws IOException {
+  public static Guest join(UserPreferences preferences, Executor edt, InetAddress host, int port, Version version,
+      String displayName, String password) throws IOException {
+    long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(JOIN_TIMEOUT_MS);
     Socket socket = connect(host, port);
     Connection connection;
     try {
@@ -181,9 +202,38 @@ public final class Guest {
       socket.close();
       throw e;
     }
-    Guest guest = new Guest(home, preferences, edt, host, port, version, displayName, password, listener);
-    guest.start(connection);
+    Guest guest = new Guest(preferences, edt, host, port, version, displayName, password);
+    guest.handshake(connection);
+    try {
+      if (!guest.welcome.await(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)) {
+        edt.execute(guest::close);
+        throw new SocketTimeoutException("no answer within " + JOIN_TIMEOUT_MS / 1000 + " s");
+      }
+    } catch (InterruptedException e) {
+      edt.execute(guest::close);
+      Thread.currentThread().interrupt();
+      throw new InterruptedIOException();
+    }
+    if (guest.joinFailure != null) {
+      throw guest.joinFailure;
+    }
     return guest;
+  }
+
+  /**
+   * Receives the shared home into {@code home}, a new empty home, then keeps it in session. Call on the EDT once,
+   * after {@link #join}.
+   */
+  public void start(Home home, Listener listener) {
+    this.home = home;
+    this.listener = listener;
+    synced = new SyncedHome(home, preferences, listener);
+    if (endedBeforeStart != null) {
+      synced.close();
+      listener.closed(endedBeforeStart);
+      return;
+    }
+    contentReceived();
   }
 
   /** Says BYE to the host, or stops reconnecting. Call on the EDT. */
@@ -193,7 +243,9 @@ public final class Guest {
     if (connection != null) {
       connection.bye(Bye.LEFT);
     }
-    synced.close();
+    if (synced != null) {
+      synced.close();
+    }
   }
 
   /** This guest's participant id, 0 until welcomed. */
@@ -247,7 +299,7 @@ public final class Guest {
   private static Socket connect(InetAddress host, int port) throws IOException {
     Socket socket = new Socket();
     try {
-      socket.connect(new InetSocketAddress(host, port), CONNECT_TIMEOUT_MS);
+      socket.connect(new InetSocketAddress(host, port), JOIN_TIMEOUT_MS);
       return socket;
     } catch (IOException e) {
       socket.close();
@@ -256,7 +308,7 @@ public final class Guest {
   }
 
   /** Starts the handshake on a new link; what the previous one left is dropped. */
-  private void start(Connection link) {
+  private void handshake(Connection link) {
     connection = link;
     Contents.Peer peer = contents.new Peer(link);
     host = peer;
@@ -337,7 +389,7 @@ public final class Guest {
             return;
           }
           try {
-            start(new Connection(socket, "sh3drealtime-host", Connection.MAX_FRAME));
+            handshake(new Connection(socket, "sh3drealtime-host", Connection.MAX_FRAME));
           } catch (IOException e) {
             closeQuietly(socket);
             attempt();
@@ -359,7 +411,20 @@ public final class Guest {
 
   private void end(Bye reason) {
     close();
-    listener.closed(reason);
+    tell(reason);
+  }
+
+  /** Tells the end of the session: as a failure of {@link #join} before the first WELCOME, else to the listener. */
+  private void tell(Bye reason) {
+    if (welcome.getCount() > 0) {
+      joinFailure = reason == Bye.WRONG_PASSWORD ? new Refused(null)
+          : new IOException("the connection ended before joining (" + reason + ")");
+      welcome.countDown();
+    } else if (listener == null) {
+      endedBeforeStart = reason;
+    } else {
+      listener.closed(reason);
+    }
   }
 
   /** Handles every frame waiting, in order: content messages at once, the others once their contents are held. */
@@ -375,8 +440,14 @@ public final class Guest {
         int tag = in.readUnsignedByte();
         if (tag == VERSION_REFUSED && !challenged) {
           Version hostVersion = new Version(in.readUTF(), in.readLong());
-          close();
-          listener.refused(hostVersion);
+          if (welcome.getCount() > 0) {
+            close();
+            joinFailure = new Refused(hostVersion);
+            welcome.countDown();
+          } else {
+            end(Bye.LOST);
+          }
+          return;
         } else if (tag == CHALLENGE && !challenged) {
           challenged = true;
           byte[] nonce = new byte[frame.length - 1];
@@ -391,6 +462,7 @@ public final class Guest {
             return;
           }
           sharedHomeId = homeId;
+          welcome.countDown();
         } else if (tag == STATE && welcomed && !stateReceived) {
           stateReceived = true;
           long seq = in.readLong();
@@ -496,6 +568,9 @@ public final class Guest {
    * must win.
    */
   private void handleWaiting() throws IOException {
+    if (synced == null) {
+      return;
+    }
     List<List<Op>> run = new ArrayList<>();
     List<Integer> authors = new ArrayList<>();
     while (!closed && !waiting.isEmpty() && contents.resolve(host, waiting.peek().ops)) {
@@ -586,14 +661,17 @@ public final class Guest {
     }
     closed = true;
     ticker.stop();
-    synced.close();
+    if (synced != null) {
+      synced.close();
+    }
     if (connection != null) {
       connection.end(Protocol.frame(BYE, out -> {
         out.writeByte(Bye.CONTENT_REFUSED.ordinal());
         Contents.writeRefusal(out, sha1, refusal);
       }), Bye.CONTENT_REFUSED);
     }
-    listener.closed(Bye.CONTENT_REFUSED);
+    tell(Bye.CONTENT_REFUSED);
+
   }
 
   private static void closeQuietly(Socket socket) {

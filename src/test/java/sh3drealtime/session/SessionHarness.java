@@ -205,87 +205,88 @@ final class SessionHarness implements AutoCloseable {
     return join(version, password, port, "guest" + (guests.size() + 1));
   }
 
+  /**
+   * Joins, then starts the arrival without waiting for it. A refused arrival is noted in the participant's events, as
+   * {@code wrong password} or {@code refused <plugin>/<format>}.
+   */
   private Participant join(Version version, String password, int port, String name) throws Exception {
     Participant guest = new Participant(name);
-    guest.guestSession = guest.call(home -> {
-      try {
-        return Guest.join(home, guest.preferences, guest.executor, InetAddress.getLoopbackAddress(), port, version,
-            guest.name, password, new Guest.Listener() {
-              @Override
-              public void joined(String hostFileName) {
-                guest.hostFileName = hostFileName;
-                guest.events.add("joined");
-              }
-
-              @Override
-              public void closed(Bye reason) {
-                guest.events.add("closed " + reason);
-              }
-
-              @Override
-              public void reconnecting(Bye cause) {
-                guest.events.add("reconnecting " + cause);
-              }
-
-              @Override
-              public void reconnected() {
-                guest.events.add("reconnected");
-              }
-
-              @Override
-              public void refused(Version host) {
-                guest.events.add("refused " + host);
-              }
-
-              @Override
-              public void remoteApplied() {
-                guest.remoteApplications++;
-              }
-
-              @Override
-              public void arrived(int id, String name) {
-                guest.presence.add("arrived " + id + " " + name);
-              }
-
-              @Override
-              public void departed(int id, String name, Bye reason) {
-                guest.presence.add("departed " + id + " " + name + " " + reason);
-              }
-
-              @Override
-              public void contentsRefused(List<RefusedContent> refused) {
-                guest.withdrawn(refused);
-              }
-
-              @Override
-              public boolean modalWindowShown() {
-                return guest.modal;
-              }
-
-              @Override
-              public void editedUnderModalWindow(Object object, int author) {
-                guest.underModalWindow("edited", object, author);
-              }
-
-              @Override
-              public void deletedUnderModalWindow(Object object, int author) {
-                guest.underModalWindow("deleted", object, author);
-              }
-
-              @Override
-              public void conflictLost(Object object, int author) {
-                guest.conflicts.add("lost " + ((HomeObject) object).getId() + " " + author);
-              }
-
-              @Override
-              public void duplicateRefused(Object object) {
-                guest.conflicts.add("duplicate " + ((HomeObject) object).getId());
-              }
-            });
-      } catch (IOException e) {
-        throw new UncheckedIOException(e);
+    Guest session;
+    try {
+      session = Guest.join(guest.preferences, guest.executor, InetAddress.getLoopbackAddress(), port, version,
+          guest.name, password);
+    } catch (Guest.Refused e) {
+      guest.edit(home -> guest.events.add(e.hostVersion == null ? "wrong password" : "refused " + e.hostVersion));
+      return guest;
+    }
+    guest.guestSession = session;
+    guest.edit(home -> session.start(home, new Guest.Listener() {
+      @Override
+      public void joined(String hostFileName) {
+        guest.hostFileName = hostFileName;
+        guest.events.add("joined");
       }
-    });
+
+      @Override
+      public void closed(Bye reason) {
+        guest.events.add("closed " + reason);
+      }
+
+      @Override
+      public void reconnecting(Bye cause) {
+        guest.events.add("reconnecting " + cause);
+      }
+
+      @Override
+      public void reconnected() {
+        guest.events.add("reconnected");
+      }
+
+      @Override
+      public void remoteApplied() {
+        guest.remoteApplications++;
+      }
+
+      @Override
+      public void arrived(int id, String name) {
+        guest.presence.add("arrived " + id + " " + name);
+      }
+
+      @Override
+      public void departed(int id, String name, Bye reason) {
+        guest.presence.add("departed " + id + " " + name + " " + reason);
+      }
+
+      @Override
+      public void contentsRefused(List<RefusedContent> refused) {
+        guest.withdrawn(refused);
+      }
+
+      @Override
+      public boolean modalWindowShown() {
+        return guest.modal;
+      }
+
+      @Override
+      public void editedUnderModalWindow(Object object, int author) {
+        guest.underModalWindow("edited", object, author);
+      }
+
+      @Override
+      public void deletedUnderModalWindow(Object object, int author) {
+        guest.underModalWindow("deleted", object, author);
+      }
+
+      @Override
+      public void conflictLost(Object object, int author) {
+        guest.conflicts.add("lost " + ((HomeObject) object).getId() + " " + author);
+      }
+
+      @Override
+      public void duplicateRefused(Object object) {
+        guest.conflicts.add("duplicate " + ((HomeObject) object).getId());
+      }
+    }));
     guests.add(guest);
     return guest;
   }

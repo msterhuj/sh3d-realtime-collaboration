@@ -215,9 +215,62 @@ public class RealtimePlugin extends Plugin {
     return host.port();
   }
 
-  /** Joins the shared home at {@code address} in a new window, with {@code password}, empty for none. */
+  /**
+   * Connects to the shared home at {@code address} as {@code name}, with {@code password}, empty for none, behind a
+   * progress dialog that can cancel; once the host welcomes this guest, receives the home in a new window.
+   */
   void join(InetSocketAddress address, String name, String password) {
-    pendingArrival = new Arrival(address, name, password, this);
+    String text = Arrival.text(address);
+    JOptionPane pane = new JOptionPane(dialogs.text("joining", text), JOptionPane.INFORMATION_MESSAGE,
+        JOptionPane.DEFAULT_OPTION, null, new Object[] {dialogs.text("cancel")});
+    JDialog connecting = pane.createDialog(window(), dialogs.text("joinTitle"));
+    pane.addPropertyChangeListener(JOptionPane.VALUE_PROPERTY, event -> {
+      if (event.getNewValue() != JOptionPane.UNINITIALIZED_VALUE && connecting.isDisplayable()) {
+        connecting.dispose();
+        dialogs.showMessage(window(), dialogs.text("arrivalCancelled", text));
+      }
+    });
+    Thread connect = new Thread(() -> {
+      try {
+        Guest guest = Guest.join(getUserPreferences(), EDT, InetAddress.getByName(address.getHostString()),
+            address.getPort(), version(), name, password);
+        EDT.execute(() -> {
+          if (!connecting.isDisplayable()) {
+            guest.close();
+          } else {
+            connecting.dispose();
+            openArrivalWindow(new Arrival(address, this, guest));
+          }
+        });
+      } catch (Guest.Refused e) {
+        EDT.execute(() -> {
+          if (connecting.isDisplayable()) {
+            connecting.dispose();
+            if (e.hostVersion != null) {
+              dialogs.showVersionMismatch(window(), version(), e.hostVersion);
+            } else {
+              askJoin(text, dialogs.text("wrongPassword", text));
+            }
+          }
+        });
+      } catch (IOException e) {
+        EDT.execute(() -> {
+          if (connecting.isDisplayable()) {
+            connecting.dispose();
+            askJoin(text, dialogs.text("unreachable", text, e.getLocalizedMessage()));
+          }
+        });
+      }
+    }, "sh3drealtime-connect");
+    connect.setDaemon(true);
+    connect.start();
+    // Modal: returns once cancelled, or once the connection, posted after it on the EDT, disposes it.
+    connecting.setVisible(true);
+  }
+
+  /** Opens the window of an arrival, whose plug-in is created during newHome(). */
+  private void openArrivalWindow(Arrival arrival) {
+    pendingArrival = arrival;
     boolean handedOver;
     try {
       getHomeController().newHome();
@@ -226,6 +279,7 @@ public class RealtimePlugin extends Plugin {
       pendingArrival = null;
     }
     if (!handedOver) {
+      arrival.guest.close();
       throw new IllegalStateException("No plug-in initialized for the new window");
     }
   }
@@ -340,15 +394,6 @@ public class RealtimePlugin extends Plugin {
     }
   }
 
-  /** Reopens the join dialog of the window that asked to join, prefilled, with {@code message}. */
-  private static void retryJoin(Arrival arrival, String message) {
-    if (arrival.origin.destroyed) {
-      arrival.origin.dialogs.showMessage(null, message);
-    } else {
-      arrival.origin.askJoin(arrival.text(), message);
-    }
-  }
-
   /** True while a modal window is shown: an edit window of SH3D, or any other (ADR 0008). Remembers the first. */
   private boolean modalWindowShown() {
     for (Window window : Window.getWindows()) {
@@ -399,8 +444,9 @@ public class RealtimePlugin extends Plugin {
     return new Version(getVersion(), Home.CURRENT_VERSION);
   }
 
-  /** In the new window: connects, then waits for the full state behind a progress dialog that can cancel. */
+  /** In the new window: receives the full state behind a progress dialog that can cancel. */
   private void arrive(Arrival arrival) {
+    guest = arrival.guest;
     JOptionPane pane = new JOptionPane(dialogs.text("joining", arrival.text()), JOptionPane.INFORMATION_MESSAGE,
         JOptionPane.DEFAULT_OPTION, null, new Object[] {dialogs.text("cancel")});
     progress = pane.createDialog(window(), dialogs.text("joinTitle"));
@@ -420,9 +466,7 @@ public class RealtimePlugin extends Plugin {
           joined = true;
           updateActions();
           startLocalCopy(hostFileName);
-          if (guest != null) {
-            startGuestSession(arrival);
-          }
+          startGuestSession(arrival);
         }
       }
 
@@ -440,22 +484,7 @@ public class RealtimePlugin extends Plugin {
           dialogs.showMessage(window(), dialogs.text("sessionEnded", cause, path));
         } else if (progress != null) {
           abandon();
-          if (reason == Bye.WRONG_PASSWORD) {
-            retryJoin(arrival, dialogs.text("wrongPassword", arrival.text()));
-          } else {
-            dialogs.showMessage(arrival.originWindow(), dialogs.text("arrivalLost", arrival.text()));
-          }
-        }
-      }
-
-      @Override
-      public void refused(Version hostVersion) {
-        guest = null;
-        if (joined) {
-          closed(Bye.LOST);
-        } else if (progress != null) {
-          abandon();
-          dialogs.showVersionMismatch(arrival.originWindow(), version(), hostVersion);
+          dialogs.showMessage(arrival.originWindow(), dialogs.text("arrivalLost", arrival.text()));
         }
       }
 
@@ -526,32 +555,12 @@ public class RealtimePlugin extends Plugin {
         deletedUnderWindow(object, author);
       }
     };
-    Thread connect = new Thread(() -> {
-      try {
-        Guest connected = Guest.join(getHome(), getUserPreferences(), EDT,
-            InetAddress.getByName(arrival.address.getHostString()), arrival.address.getPort(), version(), arrival.name,
-            arrival.password, listener);
-        EDT.execute(() -> {
-          if (progress == null && !joined) {
-            connected.close();
-          } else {
-            guest = connected;
-            if (joined) {
-              startGuestSession(arrival);
-            }
-          }
-        });
-      } catch (IOException e) {
-        EDT.execute(() -> {
-          if (progress != null) {
-            abandon();
-            retryJoin(arrival, dialogs.text("unreachable", arrival.text(), e.getLocalizedMessage()));
-          }
-        });
+    // Within the progress dialog's loop: what the full state brings may dispose it at once.
+    EventQueue.invokeLater(() -> {
+      if (progress != null) {
+        arrival.guest.start(getHome(), listener);
       }
-    }, "sh3drealtime-connect");
-    connect.setDaemon(true);
-    connect.start();
+    });
     progress.setVisible(true);
   }
 
@@ -571,7 +580,6 @@ public class RealtimePlugin extends Plugin {
     getUserPreferences().setRecentHomes(recentHomes);
   }
 
-  /** Once both joined and connected, in either order. */
   private void startGuestSession(Arrival arrival) {
     String copy = new File(localCopy.path()).getName().replaceFirst("(?i)\\.sh3d$", "");
     startSession(new File(SessionLog.folder(), copy + ".log"), null);
@@ -757,17 +765,16 @@ public class RealtimePlugin extends Plugin {
     return action;
   }
 
+  /** A guest welcomed by the host, handed from the window that asked to join to the new window. */
   private static final class Arrival {
     final InetSocketAddress address;
-    final String name;
-    final String password;
     final RealtimePlugin origin;
+    final Guest guest;
 
-    Arrival(InetSocketAddress address, String name, String password, RealtimePlugin origin) {
+    Arrival(InetSocketAddress address, RealtimePlugin origin, Guest guest) {
       this.address = address;
-      this.name = name;
-      this.password = password;
       this.origin = origin;
+      this.guest = guest;
     }
 
     Window originWindow() {
@@ -775,7 +782,12 @@ public class RealtimePlugin extends Plugin {
     }
 
     String text() {
+      return text(address);
+    }
+
+    static String text(InetSocketAddress address) {
       return address.getHostString() + ":" + address.getPort();
     }
   }
+
 }

@@ -36,7 +36,7 @@ class HandshakeTest {
 
       SessionHarness.Participant guest = session.join(SessionHarness.VERSION, "secret");
 
-      assertEquals(Arrays.asList("closed WRONG_PASSWORD"), guest.awaitEvents(1));
+      assertEquals(Arrays.asList("wrong password"), guest.awaitEvents(1));
       assertTrue(System.nanoTime() - start >= 1_000_000_000L, "answered before a second");
       assertEquals(Collections.emptyList(), guest.call(Home::getFurniture));
       assertEquals(0, session.hostGuestCount());
@@ -46,7 +46,7 @@ class HandshakeTest {
   @Test
   void aGuestWithoutPasswordIsRefusedByAProtectedHome() throws Exception {
     try (SessionHarness session = SessionHarness.withPassword("s3cret")) {
-      assertEquals(Arrays.asList("closed WRONG_PASSWORD"), session.join(SessionHarness.VERSION, "").awaitEvents(1));
+      assertEquals(Arrays.asList("wrong password"), session.join(SessionHarness.VERSION, "").awaitEvents(1));
     }
   }
 

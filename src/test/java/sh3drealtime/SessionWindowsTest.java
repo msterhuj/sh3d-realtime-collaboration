@@ -33,7 +33,6 @@ import java.io.File;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
-import java.net.Socket;
 import java.net.URL;
 import java.nio.file.Files;
 import java.util.ArrayList;
@@ -62,6 +61,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import sh3drealtime.session.WelcomingHost;
 
 /** Sessions between real Sweet Home 3D windows of one application, with the built plug-in; needs a display. */
 class SessionWindowsTest {
@@ -178,10 +178,7 @@ class SessionWindowsTest {
     open(hostHome);
 
     int port = onEdt(() -> plugin(hostHome).openToNetwork(0, "Alice", ""));
-    onEdt(() -> {
-      plugin(hostHome).join(InetSocketAddress.createUnresolved("127.0.0.1", port), "Bob", "");
-      return null;
-    });
+    join(hostHome, port, "Bob", "");
     await(() -> application.getHomes().size() == 2 && piece(application.getHomes().get(1)) != null);
     Home guestHome = onEdt(() -> application.getHomes().get(1));
     assertEquals(120, onEdt(() -> piece(guestHome).getX()).floatValue());
@@ -532,45 +529,61 @@ class SessionWindowsTest {
   }
 
   @Test
-  void anArrivalCutBeforeTheStateClosesTheNewWindowWithAMessage() throws Exception {
+  void aHostThatNeverWelcomesEndsTheArrivalAfterTenSecondsWithoutAWindowAndReopensTheJoinDialog() throws Exception {
     Home home = open(new Home());
     try (ServerSocket silentHost = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
-      onEdt(() -> {
-        plugin(home).join(InetSocketAddress.createUnresolved("127.0.0.1", silentHost.getLocalPort()), "Bob", "");
-        return null;
-      });
-      try (Socket ignored = silentHost.accept()) {
-        await(() -> application.getHomes().size() == 2);
-      }
-    }
+      long start = System.nanoTime();
+      join(home, silentHost.getLocalPort(), "Bob", "");
 
-    AtomicReference<String> message = new AtomicReference<>();
-    await(() -> application.getHomes().size() == 1 && message.compareAndSet(null, message()) && message.get() != null);
-    assertTrue(message.get().contains("lost"), message.get());
+      String message = awaitMessage(15_000);
+      long elapsedMs = (System.nanoTime() - start) / 1_000_000;
+      assertTrue(message.startsWith("Can't reach 127.0.0.1:" + silentHost.getLocalPort()), message);
+      assertTrue(elapsedMs >= 9_500 && elapsedMs < 12_000, elapsedMs + " ms");
+      assertEquals(1, onEdt(() -> application.getHomes().size()), "no window opened");
+    }
   }
 
   @Test
-  void aWrongPasswordClosesTheNewWindowAndReopensTheJoinDialogWithAMessage() throws Exception {
+  void anArrivalCutBeforeTheStateClosesTheNewWindowWithAMessage() throws Exception {
+    Home home = open(new Home());
+    try (WelcomingHost host = new WelcomingHost()) {
+      join(home, host.port(), "Bob", "");
+
+      String message = awaitMessage(10_000);
+      assertTrue(message.contains("lost"), message);
+    }
+    assertEquals(2, frames.size(), "a window opened once welcomed");
+    assertEquals(1, onEdt(() -> application.getHomes().size()));
+  }
+
+  @Test
+  void aWrongPasswordReopensTheJoinDialogWithAMessageWithoutAWindow() throws Exception {
     Home hostHome = open(new Home());
     int port = onEdt(() -> plugin(hostHome).openToNetwork(0, "Alice", "s3cret"));
 
-    onEdt(() -> {
-      plugin(hostHome).join(InetSocketAddress.createUnresolved("127.0.0.1", port), "Bob", "secret");
-      return null;
-    });
+    join(hostHome, port, "Bob", "secret");
 
+    assertEquals("Wrong password for 127.0.0.1:" + port + ".", awaitMessage(10_000));
+    assertEquals(1, onEdt(() -> application.getHomes().size()));
+  }
+
+  /** Asks the plug-in of {@code home}'s window to join, as its Join dialog does: the connection runs behind a dialog. */
+  private void join(Home home, int port, String name, String password) {
+    SwingUtilities.invokeLater(
+        () -> plugin(home).join(InetSocketAddress.createUnresolved("127.0.0.1", port), name, password));
+  }
+
+  /** Waits up to {@code timeoutMs} for a dialog showing a message, closes it and returns its message. */
+  private String awaitMessage(long timeoutMs) throws Exception {
     AtomicReference<String> message = new AtomicReference<>();
-    await(() -> application.getHomes().size() == 1 && message.compareAndSet(null, message()) && message.get() != null);
-    assertEquals("Wrong password for 127.0.0.1:" + port + ".", message.get());
+    await(() -> message.compareAndSet(null, message()) && message.get() != null, timeoutMs);
+    return message.get();
   }
 
   /** Joins the home of {@code hostHome} as {@code name} and returns the new window's home, once it received it. */
   private Home join(Home hostHome, int port, String name) throws Exception {
     int windows = onEdt(() -> application.getHomes().size());
-    onEdt(() -> {
-      plugin(hostHome).join(InetSocketAddress.createUnresolved("127.0.0.1", port), name, "");
-      return null;
-    });
+    join(hostHome, port, name, "");
     await(() -> application.getHomes().size() == windows + 1);
     Home home = onEdt(() -> application.getHomes().get(windows));
     await(() -> plugin(home).localCopy != null);
@@ -609,10 +622,7 @@ class SessionWindowsTest {
     hostHome.setName(new File(System.getProperty("java.io.tmpdir"), "Villa.sh3d").getPath());
     open(hostHome);
     int port = onEdt(() -> plugin(hostHome).openToNetwork(0, "Alice", ""));
-    onEdt(() -> {
-      plugin(hostHome).join(InetSocketAddress.createUnresolved("127.0.0.1", port), "Bob", "");
-      return null;
-    });
+    join(hostHome, port, "Bob", "");
     await(() -> application.getHomes().size() == 2 && piece(application.getHomes().get(1)) != null);
     return new Home[] {hostHome, onEdt(() -> application.getHomes().get(1))};
   }
@@ -761,11 +771,17 @@ class SessionWindowsTest {
     return home.getFurniture().isEmpty() ? null : home.getFurniture().get(0);
   }
 
-  /** The message of a showing dialog, or the text it shows above its fields, closed once read; null if none. */
+  /**
+   * The message of a showing dialog but the progress of an arrival, or the text it shows above its fields, closed
+   * once read; null if none.
+   */
   private String message() {
     for (Window window : Window.getWindows()) {
       if (window instanceof JDialog && window.isShowing()) {
         JOptionPane pane = find(window, JOptionPane.class);
+        if (pane != null && String.valueOf(pane.getMessage()).startsWith("Joining ")) {
+          continue;
+        }
         if (pane != null && pane.getMessage() instanceof String) {
           window.dispose();
           return (String) pane.getMessage();
@@ -796,7 +812,12 @@ class SessionWindowsTest {
   }
 
   private static void await(Callable<Boolean> condition) throws Exception {
-    long deadline = System.currentTimeMillis() + 10_000;
+    await(condition, 10_000);
+  }
+
+  private static void await(Callable<Boolean> condition, long timeoutMs) throws Exception {
+    long deadline = System.currentTimeMillis() + timeoutMs;
+
     while (!onEdt(condition)) {
       if (System.currentTimeMillis() > deadline) {
         throw new AssertionError("condition never met");
