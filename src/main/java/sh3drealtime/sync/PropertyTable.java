@@ -1,0 +1,193 @@
+package sh3drealtime.sync;
+
+import com.eteks.sweethome3d.model.CatalogPieceOfFurniture;
+import com.eteks.sweethome3d.model.Content;
+import com.eteks.sweethome3d.model.Home;
+import com.eteks.sweethome3d.model.HomeObject;
+import com.eteks.sweethome3d.model.HomePieceOfFurniture;
+import com.eteks.sweethome3d.model.UserPreferences;
+import java.io.DataInput;
+import java.io.DataOutput;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.Arrays;
+import java.util.List;
+import java.util.function.BiConsumer;
+import java.util.function.Function;
+
+/**
+ * The synchronized model as data (.scratch/sync-temps-reel/table-proprietes.md). It alone drives the codec,
+ * creation, comparison, application and fingerprint.
+ */
+final class PropertyTable {
+  private PropertyTable() {}
+
+  enum Kind {
+    /** A piece of the local furniture catalog, designated by its catalog id and the SHA-1 of its model. */
+    PIECE_OF_FURNITURE(HomePieceOfFurniture.class,
+        new Property[] {
+            property("catalogId", Type.STRING, HomePieceOfFurniture::getCatalogId, null),
+            property("model", Type.SHA1, (HomePieceOfFurniture piece) -> sha1(piece.getModel()), null)},
+        group("position",
+            property("x", Type.FLOAT, HomePieceOfFurniture::getX, (HomePieceOfFurniture p, Float v) -> p.setX(v)),
+            property("y", Type.FLOAT, HomePieceOfFurniture::getY, (HomePieceOfFurniture p, Float v) -> p.setY(v)),
+            property("angle", Type.FLOAT, HomePieceOfFurniture::getAngle,
+                (HomePieceOfFurniture p, Float v) -> p.setAngle(v)))) {
+      @Override
+      HomeObject create(String id, Object[] creation, UserPreferences preferences) {
+        CatalogPieceOfFurniture piece = preferences.getFurnitureCatalog().getPieceOfFurnitureWithId((String) creation[0]);
+        if (piece == null || !Arrays.equals(sha1(piece.getModel()), (byte[]) creation[1])) {
+          throw new IllegalStateException("Content missing from the local catalog: " + creation[0]);
+        }
+        return new HomePieceOfFurniture(id, piece);
+      }
+
+      @Override
+      void add(Home home, HomeObject object) {
+        home.addPieceOfFurniture((HomePieceOfFurniture) object);
+      }
+    };
+
+    final Class<? extends HomeObject> type;
+    final Property[] creation;
+    final List<Group> groups;
+
+    Kind(Class<? extends HomeObject> type, Property[] creation, Group... groups) {
+      this.type = type;
+      this.creation = creation;
+      this.groups = Arrays.asList(groups);
+    }
+
+    /** Builds an object from its creation fields, before any group is applied. */
+    abstract HomeObject create(String id, Object[] creation, UserPreferences preferences);
+
+    abstract void add(Home home, HomeObject object);
+
+    Object[] readCreation(HomeObject object) {
+      return read(creation, object);
+    }
+
+    static Kind of(HomeObject object) {
+      for (Kind kind : values()) {
+        if (kind.type == object.getClass()) {
+          return kind;
+        }
+      }
+      throw new IllegalArgumentException("Not synchronized: " + object.getClass().getName());
+    }
+  }
+
+  /** Properties applied together, in table order; the unit of last-writer-wins. */
+  static final class Group {
+    final String name;
+    final Property[] properties;
+
+    Group(String name, Property[] properties) {
+      this.name = name;
+      this.properties = properties;
+    }
+
+    Object[] read(HomeObject object) {
+      return PropertyTable.read(properties, object);
+    }
+
+    void write(HomeObject object, Object[] values) {
+      for (int i = 0; i < properties.length; i++) {
+        properties[i].setter.accept(object, values[i]);
+      }
+    }
+  }
+
+  static final class Property {
+    final String name;
+    final Type type;
+    final Function<Object, Object> getter;
+    final BiConsumer<Object, Object> setter;
+
+    private Property(String name, Type type, Function<Object, Object> getter, BiConsumer<Object, Object> setter) {
+      this.name = name;
+      this.type = type;
+      this.getter = getter;
+      this.setter = setter;
+    }
+  }
+
+  enum Type {
+    FLOAT {
+      @Override
+      void write(DataOutput out, Object value) throws IOException {
+        out.writeFloat((Float) value);
+      }
+
+      @Override
+      Object read(DataInput in) throws IOException {
+        return in.readFloat();
+      }
+    },
+    STRING {
+      @Override
+      void write(DataOutput out, Object value) throws IOException {
+        out.writeUTF((String) value);
+      }
+
+      @Override
+      Object read(DataInput in) throws IOException {
+        return in.readUTF();
+      }
+    },
+    SHA1 {
+      @Override
+      void write(DataOutput out, Object value) throws IOException {
+        out.write((byte[]) value);
+      }
+
+      @Override
+      Object read(DataInput in) throws IOException {
+        byte[] digest = new byte[20];
+        in.readFully(digest);
+        return digest;
+      }
+    };
+
+    abstract void write(DataOutput out, Object value) throws IOException;
+
+    abstract Object read(DataInput in) throws IOException;
+  }
+
+  @SuppressWarnings("unchecked")
+  private static <T, V> Property property(String name, Type type, Function<T, V> getter, BiConsumer<T, V> setter) {
+    return new Property(name, type, (Function<Object, Object>) getter, (BiConsumer<Object, Object>) setter);
+  }
+
+  private static Group group(String name, Property... properties) {
+    return new Group(name, properties);
+  }
+
+  private static Object[] read(Property[] properties, HomeObject object) {
+    Object[] values = new Object[properties.length];
+    for (int i = 0; i < properties.length; i++) {
+      values[i] = properties[i].getter.apply(object);
+    }
+    return values;
+  }
+
+  // ponytail: plain SHA-1 of the stream, equal to SH3D's digest only for single-file contents; zipped and
+  // multi-part models need SH3D's sorted-entries digest.
+  static byte[] sha1(Content content) {
+    try (InputStream in = content.openStream()) {
+      MessageDigest digest = MessageDigest.getInstance("SHA-1");
+      byte[] buffer = new byte[8192];
+      for (int n; (n = in.read(buffer)) > 0; ) {
+        digest.update(buffer, 0, n);
+      }
+      return digest.digest();
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+}
