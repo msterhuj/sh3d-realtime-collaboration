@@ -3,6 +3,7 @@ package sh3drealtime.sync;
 import java.util.ArrayList;
 import java.util.List;
 import sh3drealtime.content.SharedContent;
+import sh3drealtime.sync.PropertyTable.Group;
 import sh3drealtime.sync.PropertyTable.Kind;
 
 /** An operation on the shared home; opaque outside this package, encoded by {@link Codec}. */
@@ -17,17 +18,12 @@ public abstract class Op {
   public static List<SharedContent> contents(List<Op> ops) {
     List<SharedContent> contents = new ArrayList<>();
     for (Op op : ops) {
-      if (op instanceof Creation) {
-        collect(((Creation) op).creation, contents);
-        collect(((Creation) op).groups, contents);
-      } else if (op instanceof Update) {
-        collect(((Update) op).values, contents);
-      } else if (op instanceof CustomProperty) {
-        collect(new Object[] {((CustomProperty) op).value}, contents);
-      }
+      op.collectContents(contents);
     }
     return contents;
   }
+
+  void collectContents(List<SharedContent> contents) {}
 
   private static void collect(Object[] values, List<SharedContent> contents) {
     for (Object value : values) {
@@ -53,6 +49,12 @@ public abstract class Op {
       this.creation = creation;
       this.groups = groups;
     }
+
+    @Override
+    void collectContents(List<SharedContent> contents) {
+      collect(creation, contents);
+      collect(groups, contents);
+    }
   }
 
   static final class Update extends Op {
@@ -66,6 +68,15 @@ public abstract class Op {
       this.group = group;
       this.values = values;
     }
+
+    Group writtenGroup() {
+      return kind.groups.get(group);
+    }
+
+    @Override
+    void collectContents(List<SharedContent> contents) {
+      collect(values, contents);
+    }
   }
 
   /** A custom property of an object or of the home: one key is one group. */
@@ -78,6 +89,11 @@ public abstract class Op {
       super(id);
       this.key = key;
       this.value = value;
+    }
+
+    @Override
+    void collectContents(List<SharedContent> contents) {
+      collect(new Object[] {value}, contents);
     }
   }
 
