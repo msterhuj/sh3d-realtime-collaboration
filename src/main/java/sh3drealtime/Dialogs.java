@@ -1,8 +1,13 @@
 package sh3drealtime;
 
+import com.eteks.sweethome3d.model.Elevatable;
+import com.eteks.sweethome3d.model.Home;
+import com.eteks.sweethome3d.model.HomeEnvironment;
+import com.eteks.sweethome3d.model.HomePieceOfFurniture;
 import com.eteks.sweethome3d.model.UserPreferences;
 import java.awt.Component;
 import java.awt.Desktop;
+import java.awt.Dimension;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
@@ -33,10 +38,14 @@ import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JPasswordField;
+import javax.swing.JScrollPane;
 import javax.swing.JSpinner;
+import javax.swing.JTable;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SpinnerNumberModel;
+import sh3drealtime.content.ContentCheck;
+import sh3drealtime.session.RefusedContent;
 import sh3drealtime.session.Version;
 
 /** The session dialogs, in the language of Sweet Home 3D: French, else English. */
@@ -141,6 +150,85 @@ final class Dialogs {
     JTextArea message = wrapped(text("versionMismatch", ours.plugin, String.valueOf(ours.fileFormat), host.plugin,
         String.valueOf(host.fileFormat), RELEASES));
     JOptionPane.showMessageDialog(parent, message, text("menu"), JOptionPane.WARNING_MESSAGE);
+  }
+
+  /** Own additions taken back because their content was refused, in one dialog. */
+  void showRefusals(Component parent, List<RefusedContent> refused) {
+    StringBuilder message = new StringBuilder();
+    boolean budget = false;
+    for (RefusedContent refusal : refused) {
+      message.append(describeRefusal(refusal)).append('\n');
+      budget |= refusal.refusal.reason == ContentCheck.Reason.BUDGET;
+    }
+    if (budget) {
+      message.append('\n').append(text("budgetHelp"));
+    }
+    JOptionPane.showMessageDialog(parent, wrapped(message.toString().trim()), text("contentRefusedTitle"),
+        JOptionPane.WARNING_MESSAGE);
+  }
+
+  /** Why a home can't open to the network: a table of the objects whose content is refused, which can be copied. */
+  void showOpeningRefused(Component parent, List<RefusedContent> refused) {
+    String[] columns = {text("columnObject"), text("columnLevel"), text("columnReason"), text("columnValues")};
+    String[][] rows = new String[refused.size()][];
+    StringBuilder copied = new StringBuilder(String.join("\t", columns)).append('\n');
+    for (int i = 0; i < rows.length; i++) {
+      RefusedContent refusal = refused.get(i);
+      com.eteks.sweethome3d.model.Level level =
+          refusal.object instanceof Elevatable ? ((Elevatable) refusal.object).getLevel() : null;
+      rows[i] = new String[] {objectName(refusal.object), level == null ? "" : level.getName(),
+          text("reason." + refusal.refusal.reason), describe(refusal.refusal)};
+      copied.append(String.join("\t", rows[i])).append('\n');
+    }
+    JTable table = new JTable(rows, columns);
+    table.setDefaultEditor(Object.class, null);
+    JScrollPane scroll = new JScrollPane(table);
+    scroll.setPreferredSize(new Dimension(640, 160));
+    JButton copy = new JButton(text("copy"));
+    copy.addActionListener(e -> Toolkit.getDefaultToolkit().getSystemClipboard()
+        .setContents(new StringSelection(copied.toString()), null));
+    JPanel panel = new JPanel(new GridBagLayout());
+    panel.add(wrapped(text("openingRefused")), cell(0, 0, 1));
+    panel.add(scroll, cell(0, 1, 1));
+    panel.add(copy, new GridBagConstraints(0, 2, 1, 1, 0, 0, GridBagConstraints.LINE_START,
+        GridBagConstraints.NONE, new Insets(2, 2, 2, 2), 0, 0));
+    JOptionPane.showMessageDialog(parent, panel, text("openTitle"), JOptionPane.WARNING_MESSAGE);
+  }
+
+  /** An object taken back, and why. */
+  String describeRefusal(RefusedContent refusal) {
+    return text("contentRefused", objectName(refusal.object), describe(refusal.refusal));
+  }
+
+  /** The reason of a refusal, translated, with the entry, measured value and limit it carries. */
+  String describe(ContentCheck.Refusal refusal) {
+    String key = "refusal." + refusal.reason;
+    double mebibytes = 1 << 20;
+    Object measured = refusal.measured;
+    Object limit = refusal.limit;
+    if (refusal.reason == ContentCheck.Reason.TAILLE
+        || refusal.reason == ContentCheck.Reason.BUDGET && refusal.limit != ContentCheck.MAX_SHARED_CONTENTS) {
+      measured = refusal.measured / mebibytes;
+      limit = refusal.limit / mebibytes;
+    } else if (refusal.reason == ContentCheck.Reason.BUDGET) {
+      key += ".contents";
+    } else if (refusal.reason == ContentCheck.Reason.NOM && refusal.measured < 0) {
+      key += ".duplicate";
+    }
+    return text(key, refusal.entry, measured, limit, refusal.reference);
+  }
+
+  private String objectName(Object object) {
+    if (object == null) {
+      return text("unknownObject");
+    }
+    if (object instanceof Home || object instanceof HomeEnvironment) {
+      return text("theHome");
+    }
+    String name = object instanceof HomePieceOfFurniture ? ((HomePieceOfFurniture) object).getName()
+        : object instanceof com.eteks.sweethome3d.model.Level
+            ? ((com.eteks.sweethome3d.model.Level) object).getName() : null;
+    return name == null || name.isEmpty() ? object.getClass().getSimpleName() : name;
   }
 
   private boolean ask(Component parent, String title, String error, Object... labelsAndFields) {

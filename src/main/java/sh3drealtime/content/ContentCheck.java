@@ -38,7 +38,7 @@ import org.xml.sax.ext.DefaultHandler2;
  */
 public final class ContentCheck {
 
-  /** Closed list of refusal codes, sent as is on the wire. {@link #BUDGET} is decided by the caller. */
+  /** Closed list of refusal codes, sent by name on the wire. {@link #BUDGET} is decided by the caller. */
   public enum Reason { TAILLE, ENTREES, NOM, PIXELS, IMAGE_ILLISIBLE, DOCTYPE, REFERENCE_EXTERNE, LWS, BUDGET }
 
   public static final class Entry {
@@ -61,7 +61,7 @@ public final class ContentCheck {
     /** The offending reference for {@link Reason#REFERENCE_EXTERNE}, else null. */
     public final String reference;
 
-    Refusal(Reason reason, String entry, long measured, long limit, String reference) {
+    public Refusal(Reason reason, String entry, long measured, long limit, String reference) {
       this.reason = reason;
       this.entry = entry;
       this.measured = measured;
@@ -79,6 +79,9 @@ public final class ContentCheck {
   public static final int MAX_ENTRIES = 256;
   public static final int MAX_NAME_BYTES = 1024;
   public static final long MAX_IMAGE_PIXELS = 1L << 26;
+  /** Budget of a shared home, checked by the host for {@link Reason#BUDGET}. */
+  public static final long MAX_SHARED_BYTES = 1L << 30;
+  public static final int MAX_SHARED_CONTENTS = 4096;
 
   /**
    * Zip of the base URL references are resolved against. Relative references stay in a jar: base whatever

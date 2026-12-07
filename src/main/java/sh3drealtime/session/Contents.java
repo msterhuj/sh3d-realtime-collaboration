@@ -13,7 +13,9 @@ import com.eteks.sweethome3d.tools.OperatingSystem;
 import com.eteks.sweethome3d.tools.TemporaryURLContent;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
+import java.io.DataInput;
 import java.io.DataInputStream;
+import java.io.DataOutput;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -26,6 +28,7 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -34,32 +37,88 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipOutputStream;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import sh3drealtime.content.ContentCheck;
 import sh3drealtime.content.ContentUnit;
 import sh3drealtime.content.SharedContent;
 import sh3drealtime.sync.Op;
 
 /**
- * The contents of one participant's session (spec module 8): those it holds, by SHA-1, and per peer, what the peer
- * knows of and what is downloading from it. Confined to the EDT, except {@link #receiveChunk}, called on the peer's
- * reader thread.
+ * The contents of one participant's session (spec module 8): those it holds, by SHA-1, those it refused, and per
+ * peer, what the peer knows of and what is downloading from it. A content is held once checked, or once found in the
+ * local catalog. Confined to the EDT, except {@link #receiveChunk}, called on the peer's reader thread; checks run on
+ * {@link #CHECKS}, so that a long one never stalls a reader.
  */
 final class Contents {
   private static final int CHUNK_BYTES = 32 << 10;
+  /** One check at a time in the JVM: each holds up to a whole entry in memory. */
+  static final ExecutorService CHECKS = Executors.newSingleThreadExecutor(runnable -> {
+    Thread thread = new Thread(runnable, "sh3drealtime-check");
+    thread.setDaemon(true);
+    return thread;
+  });
+  private static final OutputStream NULL_OUTPUT = new OutputStream() {
+    @Override
+    public void write(int b) {}
+
+    @Override
+    public void write(byte[] b, int off, int len) {}
+  };
+
+  /** Called on the EDT. */
+  interface Events {
+    /** A content was held or refused. */
+    void settled();
+
+    /** A content {@code peer} announced is refused. */
+    void refused(Peer peer, byte[] sha1, ContentCheck.Refusal refusal);
+  }
+
+  /** The single budget of a shared home, on the host: contents are reserved, and never given back but on refusal. */
+  static final class Budget {
+    long maxBytes = ContentCheck.MAX_SHARED_BYTES;
+    int maxContents = ContentCheck.MAX_SHARED_CONTENTS;
+    private long bytes;
+    private int contents;
+
+    /** Null once reserved, else the refusal. */
+    ContentCheck.Refusal reserve(long size) {
+      if (contents >= maxContents) {
+        return new ContentCheck.Refusal(ContentCheck.Reason.BUDGET, null, contents + 1, maxContents, null);
+      }
+      if (bytes + size > maxBytes) {
+        return new ContentCheck.Refusal(ContentCheck.Reason.BUDGET, null, bytes + size, maxBytes, null);
+      }
+      contents++;
+      bytes += size;
+      return null;
+    }
+
+    void release(long size) {
+      contents--;
+      bytes -= size;
+    }
+  }
 
   private final UserPreferences preferences;
   private final Executor edt;
-  private final Runnable received;
+  private final Events events;
+  /** Null but on the host. */
+  final Budget budget;
   private final Map<String, SharedContent> held = new HashMap<>();
+  private final Map<String, ContentCheck.Refusal> refused = new HashMap<>();
+  /** Own contents being checked. */
+  private final Set<String> checking = new HashSet<>();
   private final List<String> requests = new ArrayList<>();
+  /** False only to stand for a participant modified not to check what it sends. */
+  boolean checksOwn = true;
 
-  /** @param received called on the EDT each time a downloaded content is held */
-  Contents(UserPreferences preferences, Executor edt, Runnable received) {
+  Contents(UserPreferences preferences, Executor edt, Budget budget, Events events) {
     this.preferences = preferences;
     this.edt = edt;
-    this.received = received;
+    this.budget = budget;
+    this.events = events;
   }
 
   final class Peer {
@@ -78,6 +137,89 @@ final class Contents {
     return Collections.unmodifiableList(requests);
   }
 
+  /** Holds the contents of a home opened to the network, already checked, in the budget unless from the catalog. */
+  void holdOpened(Collection<SharedContent> contents) {
+    for (SharedContent content : contents) {
+      if (held.put(content.hex(), content) == null
+          && fromCatalog(preferences, content.catalogId, content.sha1) == null) {
+        budget.reserve(unit(content.content()).size());
+      }
+    }
+  }
+
+  /**
+   * True if every content of {@code op}, a local change, is held, so that it may go; else checks off the EDT those
+   * it doesn't know, and {@link Events#settled} follows each.
+   */
+  boolean ready(Op op) {
+    boolean ready = true;
+    for (SharedContent value : Op.contents(Collections.singletonList(op))) {
+      String key = value.hex();
+      if (held.containsKey(key)) {
+        continue;
+      }
+      if (refused.containsKey(key)) {
+        ready = false;
+        continue;
+      }
+      if (!checksOwn || fromCatalog(preferences, value.catalogId, value.sha1) != null) {
+        held.put(key, value);
+        continue;
+      }
+      ready = false;
+      if (checking.add(key)) {
+        CHECKS.execute(() -> {
+          ContentCheck.Refusal refusal = null;
+          long size = 0;
+          try {
+            ContentUnit unit = ContentUnit.of(value.content());
+            size = unit.size();
+            try (InputStream in = new BufferedInputStream(unit.open(value.content()))) {
+              refusal = ContentCheck.check(entries(in, unit.names, unit.sizes), unit.primary, NULL_OUTPUT);
+            }
+          } catch (IOException | UncheckedIOException e) {
+            // Unreadable now: its upload will fail and end the link.
+          }
+          ContentCheck.Refusal checked = refusal;
+          long checkedSize = size;
+          edt.execute(() -> {
+            checking.remove(key);
+            ContentCheck.Refusal decided = checked == null && budget != null ? budget.reserve(checkedSize) : checked;
+            if (decided == null) {
+              held.put(key, value);
+            } else {
+              refused.put(key, decided);
+            }
+            events.settled();
+          });
+        });
+      }
+    }
+    return ready;
+  }
+
+  /** The operations of {@code ops} using a refused content. */
+  List<Op> refusedOps(List<Op> ops) {
+    List<Op> refusedOps = new ArrayList<>();
+    for (Op op : ops) {
+      if (refusal(op) != null) {
+        refusedOps.add(op);
+      }
+    }
+    return refusedOps;
+  }
+
+  /** The refusal of a content {@code op} uses, or null. */
+  ContentCheck.Refusal refusal(Op op) {
+    for (SharedContent value : Op.contents(Collections.singletonList(op))) {
+      ContentCheck.Refusal refusal = refused.get(value.hex());
+      if (refusal != null) {
+        return refusal;
+      }
+    }
+    return null;
+  }
+
   /** Sends {@code frame}, carrying {@code ops}, after announcing the contents they use {@code peer} does not know. */
   void send(Peer peer, List<Op> ops, byte[] frame) {
     for (SharedContent value : Op.contents(ops)) {
@@ -91,10 +233,10 @@ final class Contents {
   }
 
   /**
-   * True once every content {@code ops} use is held, and then set in them; false while one downloads from
-   * {@code peer}.
+   * True once every content {@code ops} use is held, and then set in them, or refused; false while one downloads
+   * from {@code peer}.
    *
-   * @throws IOException if one is neither held nor announced by {@code peer}
+   * @throws IOException if one is neither held, refused nor announced by {@code peer}
    */
   boolean resolve(Peer peer, List<Op> ops) throws IOException {
     boolean resolved = true;
@@ -105,7 +247,7 @@ final class Contents {
         value.resolve(content.content());
       } else if (peer.downloads.containsKey(key)) {
         resolved = false;
-      } else {
+      } else if (!refused.containsKey(key)) {
         throw new IOException("Content never announced: " + key);
       }
     }
@@ -139,11 +281,23 @@ final class Contents {
     if (held.containsKey(key) || peer.downloads.containsKey(key)) {
       return;
     }
-    Content local = fromCatalog(catalogId, sha1);
-    if (local != null) {
+    ContentCheck.Refusal refusal = refused.get(key);
+    Content local = fromCatalog(preferences, catalogId, sha1);
+    if (refusal == null && local != null) {
       held.put(key, SharedContent.of(local, catalogId));
+      return;
+    }
+    Download download = new Download(sha1, catalogId, primary, names, sizes);
+    if (refusal == null && budget != null) {
+      refusal = budget.reserve(download.total);
+      if (refusal != null) {
+        refused.put(key, refusal);
+      }
+    }
+    if (refusal != null) {
+      events.refused(peer, sha1, refusal);
     } else {
-      peer.downloads.put(key, new Download(sha1, catalogId, primary, names, sizes));
+      peer.downloads.put(key, download);
       peer.connection.send(Protocol.frame(REQUEST, out -> out.write(sha1)));
     }
   }
@@ -160,7 +314,17 @@ final class Contents {
     peer.connection.upload(new Upload(content));
   }
 
-  /** Called on the reader thread of {@code peer}: writes and recreates off the EDT. */
+  /** Gives back the budget of what was downloading from {@code peer}, whose link ended. */
+  void closed(Peer peer) {
+    for (String key : new ArrayList<>(peer.downloads.keySet())) {
+      Download download = peer.downloads.remove(key);
+      if (download != null && budget != null) {
+        budget.release(download.total);
+      }
+    }
+  }
+
+  /** Called on the reader thread of {@code peer}: writes to a file, then recreates and checks on {@link #CHECKS}. */
   void receiveChunk(Peer peer, DataInputStream in) throws IOException {
     byte[] sha1 = new byte[20];
     in.readFully(sha1);
@@ -169,39 +333,137 @@ final class Contents {
     if (download == null) {
       throw new IOException("Chunk of a content never requested: " + key);
     }
-    Content content = download.append(in);
-    if (content != null) {
+    if (!download.append(in)) {
+      return;
+    }
+    CHECKS.execute(() -> {
+      Content content;
+      try {
+        content = download.recreate();
+      } catch (IOException | RuntimeException e) {
+        peer.connection.close();
+        return;
+      }
       edt.execute(() -> {
-        held.putIfAbsent(key, SharedContent.of(content, download.catalogId));
-        peer.downloads.remove(key);
-        received.run();
+        if (peer.downloads.remove(key) == null) {
+          // Its link ended: what it got is dropped with it, and announced again on the next.
+          return;
+        }
+        if (content == null) {
+          refused.putIfAbsent(key, download.refusal);
+          if (budget != null) {
+            budget.release(download.total);
+          }
+          events.refused(peer, sha1, download.refusal);
+        } else if (held.putIfAbsent(key, SharedContent.of(content, download.catalogId)) != null && budget != null) {
+          budget.release(download.total);
+        }
+        events.settled();
       });
+    });
+  }
+
+  static void writeRefusal(DataOutput out, byte[] sha1, ContentCheck.Refusal refusal) throws IOException {
+    out.write(sha1);
+    out.writeUTF(refusal.reason.name());
+    writeNullable(out, refusal.entry);
+    out.writeLong(refusal.measured);
+    out.writeLong(refusal.limit);
+    writeNullable(out, refusal.reference);
+  }
+
+  /** Reads what {@link #writeRefusal} wrote after the SHA-1. */
+  static ContentCheck.Refusal readRefusal(DataInput in) throws IOException {
+    ContentCheck.Reason reason;
+    try {
+      reason = ContentCheck.Reason.valueOf(in.readUTF());
+    } catch (IllegalArgumentException e) {
+      throw new IOException(e);
+    }
+    String entry = in.readBoolean() ? in.readUTF() : null;
+    long measured = in.readLong();
+    long limit = in.readLong();
+    return new ContentCheck.Refusal(reason, entry, measured, limit, in.readBoolean() ? in.readUTF() : null);
+  }
+
+  /**
+   * Checks every content of a home about to open to the network but those of the local catalog, in {@code budget},
+   * and stops at the first refused one. Call off the EDT while the home can't change.
+   *
+   * @return the objects using the refused content, or nothing if all are accepted
+   */
+  static List<RefusedContent> checkHome(Map<SharedContent, List<Object>> contents, UserPreferences preferences,
+      Budget budget, Opening.Progress progress) throws IOException {
+    int done = 0;
+    for (Map.Entry<SharedContent, List<Object>> entry : contents.entrySet()) {
+      progress.checked(done++, contents.size());
+      SharedContent value = entry.getKey();
+      if (fromCatalog(preferences, value.catalogId, value.sha1) != null) {
+        continue;
+      }
+      ContentUnit unit = ContentUnit.of(value.content());
+      ContentCheck.Refusal refusal;
+      try (InputStream in = new BufferedInputStream(unit.open(value.content()))) {
+        refusal = ContentCheck.check(entries(in, unit.names, unit.sizes), unit.primary, NULL_OUTPUT);
+      }
+      if (refusal == null) {
+        refusal = budget.reserve(unit.size());
+      }
+      if (refusal != null) {
+        List<RefusedContent> refusals = new ArrayList<>();
+        for (Object object : entry.getValue()) {
+          refusals.add(new RefusedContent(object, refusal));
+        }
+        return refusals;
+      }
+    }
+    progress.checked(contents.size(), contents.size());
+    return Collections.emptyList();
+  }
+
+  private static void writeNullable(DataOutput out, String value) throws IOException {
+    out.writeBoolean(value != null);
+    if (value != null) {
+      out.writeUTF(value);
     }
   }
 
-  private static byte[] announcement(SharedContent content) {
+  private static ContentUnit unit(Content content) {
     try {
-      ContentUnit unit = ContentUnit.of(content.content());
-      return Protocol.frame(ANNOUNCE, out -> {
-        out.write(content.sha1);
-        out.writeBoolean(content.catalogId != null);
-        if (content.catalogId != null) {
-          out.writeUTF(content.catalogId);
-        }
-        out.writeUTF(unit.primary);
-        out.writeInt(unit.names.size());
-        for (int i = 0; i < unit.names.size(); i++) {
-          out.writeUTF(unit.names.get(i));
-          out.writeLong(unit.sizes[i]);
-        }
-      });
+      return ContentUnit.of(content);
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
   }
 
+  /** The entries of a content, read one after the other from {@code in}. */
+  private static List<ContentCheck.Entry> entries(InputStream in, List<String> names, long[] sizes) {
+    List<ContentCheck.Entry> entries = new ArrayList<>();
+    for (int i = 0; i < names.size(); i++) {
+      entries.add(new ContentCheck.Entry(names.get(i), new Slice(in, sizes[i])));
+    }
+    return entries;
+  }
+
+  private static byte[] announcement(SharedContent content) {
+    ContentUnit unit = unit(content.content());
+    return Protocol.frame(ANNOUNCE, out -> {
+      out.write(content.sha1);
+      out.writeBoolean(content.catalogId != null);
+      if (content.catalogId != null) {
+        out.writeUTF(content.catalogId);
+      }
+      out.writeUTF(unit.primary);
+      out.writeInt(unit.names.size());
+      for (int i = 0; i < unit.names.size(); i++) {
+        out.writeUTF(unit.names.get(i));
+        out.writeLong(unit.sizes[i]);
+      }
+    });
+  }
+
   /** The content of the local catalog item {@code catalogId} with this SHA-1, if any. */
-  private Content fromCatalog(String catalogId, byte[] sha1) {
+  private static Content fromCatalog(UserPreferences preferences, String catalogId, byte[] sha1) {
     if (catalogId == null) {
       return null;
     }
@@ -271,14 +533,16 @@ final class Contents {
     }
   }
 
-  /** The bytes of an announced content, written to a file as they arrive, then recreated like an import. */
+  /** The bytes of an announced content, written to a file as they arrive, then checked and recreated like an import. */
   private static final class Download {
     final byte[] sha1;
     final String catalogId;
     final String primary;
     final List<String> names;
     final long[] sizes;
-    private final long total;
+    final long total;
+    /** Set once {@link #recreate} refused the content. */
+    ContentCheck.Refusal refusal;
     private long received;
     private boolean done;
     private File raw;
@@ -297,8 +561,8 @@ final class Contents {
       this.total = sum;
     }
 
-    /** Appends a chunk; returns the recreated content once the last one is in, else null. */
-    Content append(DataInputStream in) throws IOException {
+    /** Appends a chunk; true once the last one is in. */
+    boolean append(DataInputStream in) throws IOException {
       int length = in.available();
       if (done || received + length > total) {
         throw new IOException("More bytes than announced");
@@ -312,26 +576,29 @@ final class Contents {
       out.write(data);
       received += length;
       if (received < total) {
-        return null;
+        return false;
       }
       done = true;
       out.close();
-      try {
-        return recreate();
-      } finally {
-        raw.delete();
-      }
+      return true;
     }
 
-    private Content recreate() throws IOException {
+    /**
+     * The content, rewritten by the check into a new zip; null if refused.
+     *
+     * @throws IOException if the bytes differ from the announced SHA-1
+     */
+    Content recreate() throws IOException {
       File zip = OperatingSystem.createTemporaryFile("received", ".zip");
       try (InputStream in = new BufferedInputStream(new FileInputStream(raw));
           OutputStream zipOut = new BufferedOutputStream(new FileOutputStream(zip))) {
-        List<ContentCheck.Entry> entries = new ArrayList<>();
-        for (int i = 0; i < names.size(); i++) {
-          entries.add(new ContentCheck.Entry(names.get(i), new Slice(in, sizes[i])));
-        }
-        writeZip(entries, zipOut);
+        refusal = ContentCheck.check(entries(in, names, sizes), primary, zipOut);
+      } finally {
+        raw.delete();
+      }
+      if (refusal != null) {
+        zip.delete();
+        return null;
       }
       Content content = new TemporaryURLContent(new URL("jar:" + zip.toURI().toURL() + "!/"
           + URLEncoder.encode(primary, "UTF-8").replace("+", "%20").replace("%2F", "/")));
@@ -339,19 +606,6 @@ final class Contents {
         throw new IOException("Received bytes differ from their SHA-1");
       }
       return content;
-    }
-
-    private static void writeZip(List<ContentCheck.Entry> entries, OutputStream out) throws IOException {
-      ZipOutputStream zip = new ZipOutputStream(out);
-      byte[] buffer = new byte[8192];
-      for (ContentCheck.Entry entry : entries) {
-        zip.putNextEntry(new ZipEntry(entry.name));
-        for (int n; (n = entry.data.read(buffer)) != -1; ) {
-          zip.write(buffer, 0, n);
-        }
-        zip.closeEntry();
-      }
-      zip.finish();
     }
   }
 

@@ -14,6 +14,8 @@ public enum Bye {
   WRONG_PASSWORD,
   /** The host excluded the guest, who doesn't come back on its own. */
   EXCLUDED,
+  /** The guest refused a content the host sent: the host doesn't check contents the same way. */
+  CONTENT_REFUSED,
   /** The guest's home no longer matches the host's fingerprint. */
   DIVERGED,
   /** Reconnection attempts failed for {@link Guest#reconnectWindowMs}. */

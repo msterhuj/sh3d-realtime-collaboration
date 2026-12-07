@@ -6,6 +6,7 @@ import static sh3drealtime.session.Protocol.AUTH;
 import static sh3drealtime.session.Protocol.BATCH;
 import static sh3drealtime.session.Protocol.CHALLENGE;
 import static sh3drealtime.session.Protocol.CHUNK;
+import static sh3drealtime.session.Protocol.CONTENT_REFUSED;
 import static sh3drealtime.session.Protocol.DEPARTED;
 import static sh3drealtime.session.Protocol.FINGERPRINT;
 import static sh3drealtime.session.Protocol.HELLO;
@@ -38,6 +39,7 @@ import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
+import sh3drealtime.content.ContentCheck;
 import sh3drealtime.sync.Codec;
 import sh3drealtime.sync.Op;
 import sh3drealtime.sync.SyncedHome;
@@ -46,7 +48,9 @@ import sh3drealtime.sync.SyncedHome;
  * The host's side of a session, without Swing: it orders every batch, its own and its guests', with a global
  * {@code seq} and broadcasts it to all guests, sender included, which acknowledges it (ADR 0002). What it cannot
  * apply goes back to the sender alone, before that acknowledgement, as a refusal carrying the authoritative state.
- * Operations using a content wait until the content is received, and so do the later ones of the same guest.
+ * Operations using a content wait until the content is received and checked, and so do the later ones of the same
+ * guest; a refused content is refused to its sender, then each operation using it. The host's own changes using a
+ * new content wait for its check; the others go meanwhile.
  * The handshake runs on each connection's reader thread and touches nothing of the home; after it, apart from content
  * chunks, everything runs on the executor standing in for the EDT.
  */
@@ -73,6 +77,9 @@ public final class Host {
 
     /** A welcomed guest's link ended. */
     void departed(int id, String name, Bye reason);
+
+    /** Own changes whose content was refused were taken back, never sent. */
+    void contentsRefused(List<RefusedContent> refused);
   }
 
   private final Home home;
@@ -104,12 +111,23 @@ public final class Host {
     this.password = password;
     this.home = home;
     this.synced = new SyncedHome(home, preferences);
-    this.contents = new Contents(preferences, edt, this::contentReceived);
+    this.contents = new Contents(preferences, edt, new Contents.Budget(), new Contents.Events() {
+      @Override
+      public void settled() {
+        contentSettled();
+      }
+
+      @Override
+      public void refused(Contents.Peer peer, byte[] sha1, ContentCheck.Refusal refusal) {
+        peer.connection.send(Protocol.frame(CONTENT_REFUSED, out -> Contents.writeRefusal(out, sha1, refusal)));
+      }
+    });
     this.edt = edt;
     this.listener = listener;
     this.server = server;
     this.inbox = new Inbox<>(edt, this::receive);
     synced.trackHome();
+    contents.holdOpened(SyncedHome.contents(SyncedHome.objects(home)).keySet());
     ticker = new Ticker(edt, Protocol.FLUSH_MS, this::flush);
     fingerprints = new Ticker(edt, Protocol.FINGERPRINT_MS, this::sendFingerprint);
     Thread acceptor = new Thread(this::accept, "sh3drealtime-accept");
@@ -118,8 +136,9 @@ public final class Host {
   }
 
   /**
-   * Opens {@code home} to the network on {@code port} (0 for any free port), for guests of the same {@code version}
-   * who know {@code password}, empty for none. The host takes part as {@code name}. Call on the EDT.
+   * Opens {@code home}, checked by an {@link Opening}, to the network on {@code port} (0 for any free port), for
+   * guests of the same {@code version} who know {@code password}, empty for none. The host takes part as
+   * {@code name}. Call on the EDT.
    */
   public static Host open(Home home, UserPreferences preferences, Executor edt, InetAddress bindAddress, int port,
       Version version, String name, String password, Listener listener) throws IOException {
@@ -177,6 +196,14 @@ public final class Host {
 
   boolean isSettled() {
     return synced.isSettled();
+  }
+
+  Contents.Budget budget() {
+    return contents.budget;
+  }
+
+  void checksOwn(boolean checks) {
+    contents.checksOwn = checks;
   }
 
   String fingerprint() {
@@ -314,11 +341,12 @@ public final class Host {
     }
   }
 
-  /** Applies, as one run, what each guest sent that waited only for the contents now held. */
-  private void contentReceived() {
+  /** Sends the local changes that waited for their contents, then applies what each guest sent that waited. */
+  private void contentSettled() {
     if (closed) {
       return;
     }
+    flush();
     List<Received> run = new ArrayList<>();
     for (GuestLink guest : guests) {
       try {
@@ -340,6 +368,8 @@ public final class Host {
     flush();
     List<List<Op>> batches = new ArrayList<>();
     for (Received received : run) {
+      received.refused = contents.refusedOps(received.ops);
+      received.ops.removeAll(received.refused);
       batches.add(received.ops);
     }
     List<List<Op>> refusals = new ArrayList<>();
@@ -357,6 +387,7 @@ public final class Host {
     for (int i = 0; i < run.size(); i++) {
       Received received = run.get(i);
       List<Op> refused = refusals.get(i);
+      refused.addAll(synced.refusalsOf(received.refused));
       if (!refused.isEmpty()) {
         contents.send(received.guest.peer, refused, Protocol.frame(REFUSAL, out -> {
           out.writeLong(received.opId);
@@ -429,6 +460,7 @@ public final class Host {
 
   /** Tells the other guests that a welcomed guest left. */
   private void departed(GuestLink guest, Bye reason) {
+    contents.closed(guest.peer);
     if (guests.remove(guest) && !closed) {
       byte[] frame = Protocol.frame(DEPARTED, out -> {
         out.writeInt(guest.id);
@@ -452,13 +484,23 @@ public final class Host {
     return name.length() > MAX_NAME ? name.substring(0, MAX_NAME) : name;
   }
 
+  /**
+   * Sends the local changes that may go, and takes back those using a refused content: the others wait for the
+   * check of their contents.
+   */
   private void flush() {
     if (closed) {
       return;
     }
-    List<Op> ops = synced.collect();
+    List<Op> ops = synced.collect(contents::ready);
+    List<RefusedContent> refused = new ArrayList<>();
+    synced.withdraw(op -> contents.refusal(op) != null,
+        (object, op) -> refused.add(new RefusedContent(object, contents.refusal(op))));
     if (!ops.isEmpty()) {
       broadcast(HOST_ID, 0, ops);
+    }
+    if (!refused.isEmpty()) {
+      listener.contentsRefused(refused);
     }
   }
 
@@ -501,6 +543,8 @@ public final class Host {
     final byte[] frame;
     long opId;
     List<Op> ops;
+    /** Operations of the batch using a refused content. */
+    List<Op> refused;
 
     Received(GuestLink guest, byte[] frame) {
       this.guest = guest;
