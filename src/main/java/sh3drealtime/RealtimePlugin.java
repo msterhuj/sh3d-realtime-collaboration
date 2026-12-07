@@ -148,10 +148,7 @@ public class RealtimePlugin extends Plugin {
       progress.dispose();
       progress = null;
     }
-    if (guest != null) {
-      guest.close();
-      guest = null;
-    }
+    closeGuest();
   }
 
   /**
@@ -551,23 +548,24 @@ public class RealtimePlugin extends Plugin {
   private void abandon() {
     progress.dispose();
     progress = null;
-    if (guest != null) {
-      guest.close();
-      guest = null;
-    }
+    closeGuest();
     getHomeController().close();
   }
 
   private void endGuestSession() {
-    if (guest != null) {
-      guest.close();
-      guest = null;
-    }
+    closeGuest();
     joined = false;
     log(SessionLog.Severity.INFO, dialogs.text("left"));
     endLocalCopy();
     endSession();
     updateActions();
+  }
+
+  private void closeGuest() {
+    if (guest != null) {
+      guest.close();
+      guest = null;
+    }
   }
 
   private void updateActions() {
