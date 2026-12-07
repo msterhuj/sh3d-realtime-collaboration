@@ -121,8 +121,10 @@ public final class Guest {
   /** The full state, batches and refusals received on the current link and not handled yet, in seq order. */
   private final Deque<Received> waiting = new ArrayDeque<>();
   private boolean challenged;
-  /** Given by the current link's WELCOME, kept after its loss to be sent in the next HELLO. */
+  /** Given by the last WELCOME, kept until the next one to be sent in each HELLO. */
   private int participantId;
+  /** The current link's WELCOME is received. */
+  private boolean welcomed;
   private boolean stateReceived;
   private long sharedHomeId;
   private long lastOpId;
@@ -255,12 +257,11 @@ public final class Guest {
 
   /** Starts the handshake on a new link; what the previous one left is dropped. */
   private void start(Connection link) {
-    int previousId = participantId;
     connection = link;
     Contents.Peer peer = contents.new Peer(link);
     host = peer;
     challenged = false;
-    participantId = 0;
+    welcomed = false;
     stateReceived = false;
     participants.clear();
     Inbox<byte[]> inbox = new Inbox<>(edt, frames -> {
@@ -292,7 +293,7 @@ public final class Guest {
       out.writeUTF(version.plugin);
       out.writeLong(version.fileFormat);
       out.writeUTF(displayName);
-      out.writeInt(previousId);
+      out.writeInt(participantId);
     }));
   }
 
@@ -381,7 +382,8 @@ public final class Guest {
           byte[] nonce = new byte[frame.length - 1];
           in.readFully(nonce);
           link.send(Protocol.frame(AUTH, out -> out.write(Protocol.proof(password, nonce))));
-        } else if (tag == WELCOME && challenged && participantId == 0) {
+        } else if (tag == WELCOME && challenged && !welcomed) {
+          welcomed = true;
           participantId = in.readInt();
           long homeId = in.readLong();
           if (joined && homeId != sharedHomeId) {
@@ -389,7 +391,7 @@ public final class Guest {
             return;
           }
           sharedHomeId = homeId;
-        } else if (tag == STATE && participantId != 0 && !stateReceived) {
+        } else if (tag == STATE && welcomed && !stateReceived) {
           stateReceived = true;
           long seq = in.readLong();
           hostFileName = in.readUTF();
@@ -402,7 +404,7 @@ public final class Guest {
         } else if (tag == REFUSAL && stateReceived) {
           long opId = in.readLong();
           waiting.add(new Received(tag, 0, 0, opId, Codec.readOps(in)));
-        } else if (tag == ARRIVED && participantId != 0) {
+        } else if (tag == ARRIVED && welcomed) {
           int id = in.readInt();
           String name = in.readUTF();
           participants.put(id, name);
@@ -410,7 +412,7 @@ public final class Guest {
           if (joined && stateReceived) {
             listener.arrived(id, name);
           }
-        } else if (tag == DEPARTED && participantId != 0) {
+        } else if (tag == DEPARTED && welcomed) {
           int id = in.readInt();
           Bye reason = Bye.of(in.readUnsignedByte());
           String name = participants.remove(id);
@@ -419,7 +421,7 @@ public final class Guest {
           }
         } else if (tag == FINGERPRINT && stateReceived) {
           checkFingerprint(in.readLong(), in.readUTF());
-        } else if (tag == ANNOUNCE && participantId != 0) {
+        } else if (tag == ANNOUNCE && welcomed) {
           contents.receiveAnnounce(host, in);
         } else if (tag == REQUEST && live) {
           contents.receiveRequest(host, in);

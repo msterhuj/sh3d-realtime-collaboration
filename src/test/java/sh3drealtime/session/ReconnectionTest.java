@@ -195,6 +195,27 @@ class ReconnectionTest {
   }
 
   @Test
+  void aGuestCutAgainBeforeItsWelcomeStillComesBackUnderItsName() throws Exception {
+    try (SessionHarness session = SessionHarness.start(0, host -> {})) {
+      SessionHarness.Participant guest = session.joinThroughLink();
+      session.awaitCalm();
+
+      guest.link.refuse();
+      guest.link.dropGuestSide();
+      assertEquals("reconnecting LOST", guest.awaitEvents(2).get(1));
+      // The first attempt, at once, connects and is cut before its WELCOME.
+      Thread.sleep(500);
+      guest.link.up();
+
+      assertEquals("reconnected", guest.awaitEvents(3).get(2));
+      session.awaitCalm();
+      assertEquals(1, session.hostGuestCount());
+      assertEquals(Arrays.asList(SessionHarness.HOST_NAME, guest.name),
+          new ArrayList<>(session.hostParticipants().values()));
+    }
+  }
+
+  @Test
   void aGuestReconnectingToAHomeReopenedToTheNetworkEndsItsSession() throws Exception {
     try (SessionHarness session =
         SessionHarness.start(0, host -> host.home.addPieceOfFurniture(host.newPiece(CHAIR)))) {
