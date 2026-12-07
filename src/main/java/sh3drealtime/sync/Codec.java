@@ -6,17 +6,20 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import sh3drealtime.sync.Op.Creation;
+import sh3drealtime.sync.Op.CustomProperty;
 import sh3drealtime.sync.Op.Deletion;
 import sh3drealtime.sync.Op.Update;
 import sh3drealtime.sync.PropertyTable.Group;
 import sh3drealtime.sync.PropertyTable.Kind;
 import sh3drealtime.sync.PropertyTable.Property;
+import sh3drealtime.sync.PropertyTable.Type;
 
 /** Binary encoding of operations, driven by the property table. Never Java serialization. */
 public final class Codec {
   private static final int CREATION = 0;
   private static final int UPDATE = 1;
   private static final int DELETION = 2;
+  private static final int CUSTOM_PROPERTY = 3;
   private static final Kind[] KINDS = Kind.values();
 
   private Codec() {}
@@ -59,6 +62,12 @@ public final class Codec {
       out.writeUTF(op.id);
       out.writeByte(update.group);
       writeValues(out, update.kind.groups.get(update.group).properties, update.values);
+    } else if (op instanceof CustomProperty) {
+      CustomProperty property = (CustomProperty) op;
+      out.writeByte(CUSTOM_PROPERTY);
+      out.writeUTF(op.id);
+      out.writeUTF(property.key);
+      Type.CUSTOM.write(out, property.value);
     } else {
       out.writeByte(DELETION);
       out.writeUTF(op.id);
@@ -89,6 +98,8 @@ public final class Codec {
         Group table = kind.groups.get(group);
         return new Update(kind, id, group, readValues(in, table.properties));
       }
+      case CUSTOM_PROPERTY:
+        return new CustomProperty(in.readUTF(), in.readUTF(), Type.CUSTOM.read(in));
       case DELETION:
         return new Deletion(in.readUTF());
       default:

@@ -4,6 +4,7 @@ import com.eteks.sweethome3d.model.CollectionEvent;
 import com.eteks.sweethome3d.model.CollectionListener;
 import com.eteks.sweethome3d.model.Home;
 import com.eteks.sweethome3d.model.HomeObject;
+import com.eteks.sweethome3d.model.Level;
 import com.eteks.sweethome3d.model.UserPreferences;
 import java.beans.PropertyChangeListener;
 import java.io.DataOutputStream;
@@ -15,23 +16,33 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.SortedMap;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import sh3drealtime.sync.Op.Creation;
+import sh3drealtime.sync.Op.CustomProperty;
 import sh3drealtime.sync.Op.Deletion;
 import sh3drealtime.sync.Op.Update;
+import sh3drealtime.sync.PropertyTable.Group;
 import sh3drealtime.sync.PropertyTable.Kind;
+import sh3drealtime.sync.PropertyTable.Type;
+import sh3drealtime.sync.PropertyTable.UnknownReference;
 
 /**
  * A home as the session sees it: the known copy of every synchronized object and (object, group) pair, the
  * detection of local changes by comparison with it (ADR 0005), and the application of remote operations and
- * refusals. Confined to the executor standing in for the EDT.
+ * refusals. Confined to the executor standing in for the EDT. The objects of fixed kinds (home, environment,
+ * compass) are compared at every collection rather than on events.
  */
 public final class SyncedHome {
   private static final OutputStream NULL_OUTPUT = new OutputStream() {
@@ -53,7 +64,10 @@ public final class SyncedHome {
   private final Map<String, Long> pendingExistence = new HashMap<>();
   private final Map<Long, List<Op>> unacknowledged = new HashMap<>();
   private final List<Runnable> unlisteners = new ArrayList<>();
+  private final List<Entry> fixedEntries = new ArrayList<>();
   private boolean applying;
+  /** The level the user looks at, restored after each application. */
+  private Level selectedLevel;
   private final PropertyChangeListener listener =
       event -> (applying ? touchedWhileApplying : touched).add(((HomeObject) event.getSource()).getId());
   private final CollectionListener<HomeObject> collectionListener = this::collectionChanged;
@@ -62,15 +76,22 @@ public final class SyncedHome {
     this.home = home;
     this.preferences = preferences;
     for (Kind kind : Kind.values()) {
-      unlisteners.add(kind.listen(home, collectionListener));
+      if (kind.fixed) {
+        fixedEntries.add(track(kind.name(), kind.fixed(home), kind, new Object[0]));
+      } else {
+        unlisteners.add(kind.listen(home, collectionListener));
+      }
     }
   }
 
   /** Starts tracking the objects already in the home. */
   public void trackHome() {
     for (Kind kind : Kind.values()) {
-      for (HomeObject object : kind.objects(home)) {
-        track(object, kind, kind.readCreation(object));
+      if (!kind.fixed) {
+        for (Object object : kind.objects(home)) {
+          HomeObject homeObject = (HomeObject) object;
+          track(homeObject.getId(), homeObject, kind, kind.readCreation(homeObject));
+        }
       }
     }
   }
@@ -79,15 +100,14 @@ public final class SyncedHome {
     for (Runnable unlistener : unlisteners) {
       unlistener.run();
     }
-    for (Entry entry : entries.values()) {
-      entry.object.removePropertyChangeListener(listener);
+    for (Entry entry : new ArrayList<>(entries.values())) {
+      untrack(entry);
     }
-    entries.clear();
   }
 
   /**
    * The changes made locally since the last call: deletions, creations, and the latest value of each changed
-   * (object, group) pair.
+   * (object, group) pair, custom properties included.
    */
   public List<Op> collect() {
     List<Op> ops = new ArrayList<>();
@@ -103,7 +123,7 @@ public final class SyncedHome {
       Entry known = entries.get(id);
       if (known != null && removed.contains(id) && known.kind == kind) {
         // Deleted then added back within one batch, as by undo: compared like any touched object.
-        known.object.removePropertyChangeListener(listener);
+        ((HomeObject) known.object).removePropertyChangeListener(listener);
         known.object = object;
         object.addPropertyChangeListener(listener);
         touched.add(id);
@@ -111,28 +131,24 @@ public final class SyncedHome {
         if (known != null) {
           // A second object with a known id replaces the known one here; the host refuses it if the id is in use there.
           untrack(known);
-          removeSilently(known.object, known.kind);
+          removeSilently((HomeObject) known.object, known.kind);
         }
-        Entry entry = track(object, kind, kind.readCreation(object));
-        ops.add(entry.state(kind.objects(home).indexOf(object)));
+        Entry entry = track(id, object, kind, kind.readCreation(object));
+        ops.addAll(entry.state(kind.objects(home).indexOf(object)));
       }
     }
     removed.clear();
     added.clear();
     for (String id : touched) {
       Entry entry = entries.get(id);
-      if (entry == null) {
-        continue;
-      }
-      for (int g = 0; g < entry.groups.length; g++) {
-        Object[] values = entry.kind.groups.get(g).read(entry.object);
-        if (!Arrays.deepEquals(values, entry.groups[g])) {
-          entry.groups[g] = values;
-          ops.add(new Update(entry.kind, id, g, values));
-        }
+      if (entry != null) {
+        entry.compare(ops);
       }
     }
     touched.clear();
+    for (Entry entry : fixedEntries) {
+      entry.compare(ops);
+    }
     return ops;
   }
 
@@ -142,6 +158,8 @@ public final class SyncedHome {
       if (op instanceof Update) {
         Update update = (Update) op;
         entries.get(update.id).pending[update.group] = opId;
+      } else if (op instanceof CustomProperty) {
+        entries.get(op.id).pendingCustom.put(((CustomProperty) op).key, opId);
       } else {
         pendingExistence.put(op.id, opId);
       }
@@ -162,6 +180,11 @@ public final class SyncedHome {
         if (entry != null && entry.pending[update.group] == opId) {
           entry.pending[update.group] = 0;
         }
+      } else if (op instanceof CustomProperty) {
+        Entry entry = entries.get(op.id);
+        if (entry != null) {
+          entry.pendingCustom.remove(((CustomProperty) op).key, opId);
+        }
       } else {
         pendingExistence.remove(op.id, opId);
       }
@@ -171,12 +194,13 @@ public final class SyncedHome {
   /**
    * Applies remote batches, in seq order, with the outcome of applying them one by one but writing each (object,
    * group) pair once, with its last value. Consecutive batches merge into runs; a batch starts a new run when it
-   * creates an object the run already names, or names an object the run deletes.
+   * creates an object the run already names, or names an object or a level the run deletes.
    *
-   * <p>A run applies outside any undoable edit: creations, then groups, then deletions. What pending local writes
-   * contradict is skipped; a deletion always applies unless a local creation of the object is pending. The
-   * authoritative state of each operation that cannot apply goes to its batch's refusals: the object for an id
-   * already in use or of another kind, its absence for an unknown id. Local changes must be collected first.
+   * <p>A run applies outside any undoable edit: creations, then groups, then deletions, levels before other objects.
+   * What pending local writes contradict is skipped; a deletion always applies unless a local creation of the object
+   * is pending. The authoritative state of each operation that cannot apply goes to its batch's refusals: the whole
+   * object for an id already in use, of another kind, or a group naming an unknown level; its absence for an unknown
+   * id or a creation naming an unknown level. Local changes must be collected first.
    *
    * @param refusals receives one list per batch
    * @return per batch, the operations applied or without effect, refusals and values overwritten by a later batch
@@ -184,79 +208,86 @@ public final class SyncedHome {
    */
   public List<List<Op>> apply(List<List<Op>> batches, List<List<Op>> refusals) {
     checkCollected();
+    List<List<Op>> ordered = new ArrayList<>();
     List<List<Op>> applied = new ArrayList<>();
-    for (int b = 0; b < batches.size(); b++) {
+    for (List<Op> batch : batches) {
+      List<Op> levelsFirst = new ArrayList<>(batch);
+      levelsFirst.sort(Comparator.comparing(op -> !isLevel(op)));
+      ordered.add(levelsFirst);
       applied.add(new ArrayList<>());
       refusals.add(new ArrayList<>());
     }
     int start = 0;
     Set<String> named = new HashSet<>();
     Set<String> deleted = new HashSet<>();
-    for (int b = 0; b < batches.size(); b++) {
-      for (Op op : batches.get(b)) {
-        if (deleted.contains(op.id) || op instanceof Creation && named.contains(op.id)) {
-          applyRun(batches.subList(start, b), applied.subList(start, b), refusals.subList(start, b));
+    for (int b = 0; b < ordered.size(); b++) {
+      for (Op op : ordered.get(b)) {
+        if (op instanceof Creation && named.contains(op.id) || !Collections.disjoint(deleted, names(op))) {
+          applyRun(ordered.subList(start, b), applied.subList(start, b), refusals.subList(start, b));
           start = b;
           named.clear();
           deleted.clear();
           break;
         }
       }
-      for (Op op : batches.get(b)) {
+      for (Op op : ordered.get(b)) {
         named.add(op.id);
         if (op instanceof Deletion) {
           deleted.add(op.id);
         }
       }
     }
-    int end = batches.size();
-    applyRun(batches.subList(start, end), applied.subList(start, end), refusals.subList(start, end));
+    int end = ordered.size();
+    applyRun(ordered.subList(start, end), applied.subList(start, end), refusals.subList(start, end));
     return applied;
   }
 
   private void applyRun(List<List<Op>> batches, List<List<Op>> applied, List<List<Op>> refusals) {
-    applying = true;
+    startApplying();
     try {
       for (int b = 0; b < batches.size(); b++) {
         for (Op op : batches.get(b)) {
           if (op instanceof Creation) {
             Entry entry = entries.get(op.id);
             if (entry != null) {
-              refusals.get(b).add(state(entry));
+              refusals.get(b).addAll(state(entry));
             } else if (!pendingExistence.containsKey(op.id)) {
-              create((Creation) op);
-              applied.get(b).add(op);
-            }
-          }
-        }
-      }
-      Map<List<Object>, Update> lastWrites = new HashMap<>();
-      for (int b = 0; b < batches.size(); b++) {
-        for (Op op : batches.get(b)) {
-          if (op instanceof Update) {
-            Update update = (Update) op;
-            Entry entry = entries.get(update.id);
-            if (entry == null) {
-              if (!pendingExistence.containsKey(update.id)) {
-                refusals.get(b).add(new Deletion(update.id));
+              try {
+                create((Creation) op);
+                applied.get(b).add(op);
+              } catch (UnknownReference e) {
+                refusals.get(b).add(new Deletion(op.id));
               }
-            } else if (entry.kind != update.kind) {
-              refusals.get(b).add(state(entry));
+            }
+          }
+        }
+      }
+      Map<List<Object>, Op> lastWrites = new HashMap<>();
+      for (int b = 0; b < batches.size(); b++) {
+        for (Op op : batches.get(b)) {
+          if (op instanceof Update || op instanceof CustomProperty) {
+            Entry entry = entries.get(op.id);
+            if (entry == null) {
+              if (!pendingExistence.containsKey(op.id)) {
+                refusals.get(b).add(new Deletion(op.id));
+              }
+            } else if (op instanceof Update && entry.kind != ((Update) op).kind) {
+              refusals.get(b).addAll(state(entry));
             } else {
-              lastWrites.put(pair(update), update);
+              lastWrites.put(pair(op), op);
             }
           }
         }
       }
       for (int b = 0; b < batches.size(); b++) {
         for (Op op : batches.get(b)) {
-          if (op instanceof Update && lastWrites.get(pair((Update) op)) == op) {
-            Update update = (Update) op;
-            Entry entry = entries.get(update.id);
-            if (entry.pending[update.group] == 0) {
-              entry.kind.groups.get(update.group).write(entry.object, update.values);
+          if (lastWrites.get(pair(op)) == op) {
+            Entry entry = entries.get(op.id);
+            if (write(entry, op, 0)) {
+              applied.get(b).add(op);
+            } else {
+              refusals.get(b).addAll(state(entry));
             }
-            applied.get(b).add(op);
           }
         }
       }
@@ -279,7 +310,7 @@ public final class SyncedHome {
    */
   public void align(List<Op> refusals, long opId) {
     checkCollected();
-    applying = true;
+    startApplying();
     try {
       for (Op op : refusals) {
         Long existence = pendingExistence.get(op.id);
@@ -290,16 +321,17 @@ public final class SyncedHome {
         if (op instanceof Deletion) {
           delete(op.id);
         } else if (op instanceof Creation) {
-          if (entry != null) {
-            replace(entry, (Creation) op, opId);
-          } else {
-            create((Creation) op);
+          try {
+            if (entry != null) {
+              replace(entry, (Creation) op, opId);
+            } else {
+              create((Creation) op);
+            }
+          } catch (UnknownReference e) {
+            // Unknown here too: a later batch deletes the object, or brings its level.
           }
-        } else {
-          Update update = (Update) op;
-          if (entry != null && entry.kind == update.kind && entry.pending[update.group] <= opId) {
-            entry.kind.groups.get(update.group).write(entry.object, update.values);
-          }
+        } else if (entry != null && (!(op instanceof Update) || entry.kind == ((Update) op).kind)) {
+          write(entry, op, opId);
         }
       }
     } finally {
@@ -307,13 +339,24 @@ public final class SyncedHome {
     }
   }
 
-  /** One creation per object, kind by kind in home order, from the known copy. */
+  /**
+   * From the known copy: every group of the fixed objects, then one creation per object, kind by kind in home order,
+   * each followed by its custom properties.
+   */
   public List<Op> fullState() {
     List<Op> ops = new ArrayList<>();
+    for (Entry entry : fixedEntries) {
+      for (int g = 0; g < entry.groups.length; g++) {
+        ops.add(new Update(entry.kind, entry.id, g, entry.groups[g]));
+      }
+      ops.addAll(entry.customOps());
+    }
     for (Kind kind : Kind.values()) {
-      List<? extends HomeObject> objects = kind.objects(home);
-      for (int i = 0; i < objects.size(); i++) {
-        ops.add(entries.get(objects.get(i).getId()).state(i));
+      if (!kind.fixed) {
+        List<?> objects = kind.objects(home);
+        for (int i = 0; i < objects.size(); i++) {
+          ops.addAll(entries.get(((HomeObject) objects.get(i)).getId()).state(i));
+        }
       }
     }
     return ops;
@@ -325,7 +368,9 @@ public final class SyncedHome {
       MessageDigest digest = MessageDigest.getInstance("SHA-1");
       DataOutputStream out = new DataOutputStream(new DigestOutputStream(NULL_OUTPUT, digest));
       for (Entry entry : new TreeMap<>(entries).values()) {
-        Codec.write(out, entry.state(0));
+        for (Op op : entry.state(0)) {
+          Codec.write(out, op);
+        }
       }
       out.flush();
       StringBuilder hex = new StringBuilder();
@@ -342,15 +387,28 @@ public final class SyncedHome {
 
   /** True when nothing local is left to collect and no write awaits its acknowledgement. */
   public boolean isSettled() {
-    return touched.isEmpty() && added.isEmpty() && removed.isEmpty() && unacknowledged.isEmpty();
+    if (!touched.isEmpty() || !added.isEmpty() || !removed.isEmpty() || !unacknowledged.isEmpty()) {
+      return false;
+    }
+    for (Entry entry : fixedEntries) {
+      if (!entry.diff().isEmpty()) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private void collectionChanged(CollectionEvent<HomeObject> event) {
-    if (applying) {
-      return;
-    }
     HomeObject object = event.getItem();
     String id = object.getId();
+    if (applying) {
+      // A deletion SH3D cascades from an applied one, as deleting a level deletes the objects at that level.
+      Entry entry = entries.get(id);
+      if (event.getType() == CollectionEvent.Type.DELETE && entry != null && entry.object == object) {
+        untrack(entry);
+      }
+      return;
+    }
     if (event.getType() == CollectionEvent.Type.ADD) {
       added.put(id, object);
     } else if (added.get(id) == object) {
@@ -366,8 +424,25 @@ public final class SyncedHome {
     }
   }
 
-  /** Re-reads the known copy of every object touched while applying, SH3D's cascades included. */
+  private static boolean isLevel(Op op) {
+    return op instanceof Creation && ((Creation) op).kind == Kind.LEVEL
+        || op instanceof Update && ((Update) op).kind == Kind.LEVEL;
+  }
+
+  private void startApplying() {
+    applying = true;
+    selectedLevel = home.getSelectedLevel();
+  }
+
+  /**
+   * Restores the level the user looked at, unless it is gone, then re-reads the known copy of the fixed objects and
+   * of every object touched while applying, SH3D's cascades included.
+   */
   private void finishApplying() {
+    if (home.getLevels().contains(selectedLevel)) {
+      home.setSelectedLevel(selectedLevel);
+    }
+    selectedLevel = null;
     applying = false;
     for (String id : touchedWhileApplying) {
       Entry entry = entries.get(id);
@@ -376,28 +451,93 @@ public final class SyncedHome {
       }
     }
     touchedWhileApplying.clear();
+    for (Entry entry : fixedEntries) {
+      entry.readGroups();
+    }
   }
 
-  private static List<Object> pair(Update update) {
-    return Arrays.asList(update.id, update.group);
+  /** What a later write of the same (object, group) pair, or custom property, overwrites. */
+  private static List<Object> pair(Op op) {
+    if (op instanceof Update) {
+      return Arrays.asList(op.id, ((Update) op).group);
+    }
+    return op instanceof CustomProperty ? Arrays.asList(op.id, ((CustomProperty) op).key)
+        : Collections.singletonList(op);
   }
 
-  private Creation state(Entry entry) {
+  /** The id an operation names, and the levels its values name. */
+  private static Set<String> names(Op op) {
+    Set<String> names = new HashSet<>();
+    names.add(op.id);
+    if (op instanceof Creation) {
+      Creation creation = (Creation) op;
+      for (int g = 0; g < creation.groups.length; g++) {
+        addLevels(names, creation.kind.groups.get(g), creation.groups[g]);
+      }
+    } else if (op instanceof Update) {
+      Update update = (Update) op;
+      addLevels(names, update.kind.groups.get(update.group), update.values);
+    }
+    return names;
+  }
+
+  private static void addLevels(Set<String> names, Group group, Object[] values) {
+    for (int i = 0; i < values.length; i++) {
+      if (group.properties[i].type == Type.LEVEL && values[i] != null) {
+        names.add((String) values[i]);
+      }
+    }
+  }
+
+  /**
+   * Writes an update or a custom property unless a local write later than {@code opId} is pending on it.
+   *
+   * @return false if it names an unknown level
+   */
+  private boolean write(Entry entry, Op op, long opId) {
+    if (op instanceof CustomProperty) {
+      CustomProperty property = (CustomProperty) op;
+      if (entry.pendingCustom.getOrDefault(property.key, 0L) <= opId) {
+        PropertyTable.writeCustom(entry.object, property.key, property.value);
+      }
+      return true;
+    }
+    Update update = (Update) op;
+    if (entry.pending[update.group] <= opId) {
+      Group group = entry.kind.groups.get(update.group);
+      try {
+        group.write(entry.object, group.resolve(home, update.values));
+      } catch (UnknownReference e) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private List<Op> state(Entry entry) {
     return entry.state(entry.kind.objects(home).indexOf(entry.object));
   }
 
-  private Entry create(Creation creation) {
-    HomeObject object = creation.kind.create(creation.id, creation.creation, preferences);
-    for (int g = 0; g < creation.groups.length; g++) {
-      creation.kind.groups.get(g).write(object, creation.groups[g]);
+  /** Adds the object, then writes its groups: adding gives it the selected level, its level group then fixes it. */
+  private Entry create(Creation creation) throws UnknownReference {
+    Object[][] values = new Object[creation.groups.length][];
+    for (int g = 0; g < values.length; g++) {
+      values[g] = creation.kind.groups.get(g).resolve(home, creation.groups[g]);
     }
+    HomeObject object = creation.kind.create(creation.id, creation.creation, preferences);
     int size = creation.kind.objects(home).size();
     creation.kind.add(home, object, Math.max(0, Math.min(creation.index, size)));
-    return track(object, creation.kind, creation.creation);
+    for (int g = 0; g < values.length; g++) {
+      creation.kind.groups.get(g).write(object, values[g]);
+    }
+    return track(creation.id, object, creation.kind, creation.creation);
   }
 
-  /** Replaces a local object by the authoritative one, keeping the groups a write later than {@code opId} owns. */
-  private void replace(Entry local, Creation authoritative, long opId) {
+  /**
+   * Replaces a local object by the authoritative one, keeping the groups and custom properties a write later than
+   * {@code opId} owns.
+   */
+  private void replace(Entry local, Creation authoritative, long opId) throws UnknownReference {
     Object[][] groups = authoritative.groups.clone();
     boolean sameKind = local.kind == authoritative.kind;
     for (int g = 0; sameKind && g < groups.length; g++) {
@@ -405,7 +545,7 @@ public final class SyncedHome {
         groups[g] = local.groups[g];
       }
     }
-    delete(local.object.getId());
+    delete(local.id);
     Entry entry = create(new Creation(authoritative.kind, authoritative.id, authoritative.index,
         authoritative.creation, groups));
     for (int g = 0; sameKind && g < groups.length; g++) {
@@ -413,14 +553,20 @@ public final class SyncedHome {
         entry.pending[g] = local.pending[g];
       }
     }
+    for (Map.Entry<String, Long> pending : local.pendingCustom.entrySet()) {
+      if (pending.getValue() > opId) {
+        PropertyTable.writeCustom(entry.object, pending.getKey(), local.custom.get(pending.getKey()));
+        entry.pendingCustom.put(pending.getKey(), pending.getValue());
+      }
+    }
   }
 
   /** Deletes the object if present; its pending writes go with its entry. */
   private void delete(String id) {
     Entry entry = entries.get(id);
-    if (entry != null) {
+    if (entry != null && !entry.kind.fixed) {
       untrack(entry);
-      removeSilently(entry.object, entry.kind);
+      removeSilently((HomeObject) entry.object, entry.kind);
     }
   }
 
@@ -434,27 +580,36 @@ public final class SyncedHome {
     }
   }
 
-  private Entry track(HomeObject object, Kind kind, Object[] creation) {
-    Entry entry = new Entry(object, kind, creation);
-    entries.put(object.getId(), entry);
-    object.addPropertyChangeListener(listener);
+  private Entry track(String id, Object object, Kind kind, Object[] creation) {
+    Entry entry = new Entry(id, object, kind, creation);
+    entries.put(id, entry);
+    if (!kind.fixed) {
+      ((HomeObject) object).addPropertyChangeListener(listener);
+    }
     return entry;
   }
 
   private void untrack(Entry entry) {
-    entries.remove(entry.object.getId());
-    entry.object.removePropertyChangeListener(listener);
+    entries.remove(entry.id);
+    if (!entry.kind.fixed) {
+      ((HomeObject) entry.object).removePropertyChangeListener(listener);
+    }
   }
 
   private static final class Entry {
-    HomeObject object;
+    final String id;
+    Object object;
     final Kind kind;
     final Object[] creation;
     final Object[][] groups;
     /** Per group, the last unacknowledged opId that wrote it, or 0. */
     final long[] pending;
+    SortedMap<String, Object> custom;
+    /** Per custom property key, the last unacknowledged opId that wrote it. */
+    final Map<String, Long> pendingCustom = new HashMap<>();
 
-    Entry(HomeObject object, Kind kind, Object[] creation) {
+    Entry(String id, Object object, Kind kind, Object[] creation) {
+      this.id = id;
       this.object = object;
       this.kind = kind;
       this.creation = creation;
@@ -467,10 +622,52 @@ public final class SyncedHome {
       for (int g = 0; g < groups.length; g++) {
         groups[g] = kind.groups.get(g).read(object);
       }
+      custom = PropertyTable.readCustom(object);
     }
 
-    Creation state(int index) {
-      return new Creation(kind, object.getId(), index, creation, groups.clone());
+    /** What differs from the known copy. */
+    List<Op> diff() {
+      List<Op> ops = new ArrayList<>();
+      for (int g = 0; g < groups.length; g++) {
+        Object[] values = kind.groups.get(g).read(object);
+        if (!Arrays.deepEquals(values, groups[g])) {
+          ops.add(new Update(kind, id, g, values));
+        }
+      }
+      SortedMap<String, Object> current = PropertyTable.readCustom(object);
+      Set<String> keys = new TreeSet<>(custom.keySet());
+      keys.addAll(current.keySet());
+      for (String key : keys) {
+        if (!Objects.deepEquals(current.get(key), custom.get(key))) {
+          ops.add(new CustomProperty(id, key, current.get(key)));
+        }
+      }
+      return ops;
+    }
+
+    /** Adds to {@code ops} what differs from the known copy, then updates it. */
+    void compare(List<Op> ops) {
+      List<Op> diff = diff();
+      if (!diff.isEmpty()) {
+        ops.addAll(diff);
+        readGroups();
+      }
+    }
+
+    /** Its creation at {@code index}, then its custom properties. */
+    List<Op> state(int index) {
+      List<Op> ops = new ArrayList<>();
+      ops.add(new Creation(kind, id, index, creation, groups.clone()));
+      ops.addAll(customOps());
+      return ops;
+    }
+
+    List<Op> customOps() {
+      List<Op> ops = new ArrayList<>();
+      for (Map.Entry<String, Object> property : custom.entrySet()) {
+        ops.add(new CustomProperty(id, property.getKey(), property.getValue()));
+      }
+      return ops;
     }
   }
 }
