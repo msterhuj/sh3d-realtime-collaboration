@@ -64,7 +64,8 @@ Ne pas dépasser la mémoire physique de la machine. Ces réglages viennent de l
 
 ## Développement
 
-- `./gradlew build` compile, teste et produit `build/libs/sweet-home-3d-realtime.sh3p`.
+- `./gradlew build` compile, teste et produit `build/libs/sweet-home-3d-realtime.sh3p`. Certains tests ouvrent une fenêtre Sweet Home 3D : il faut un écran (`xvfb-run` sous Linux sans écran), sinon ils sont ignorés.
+- `./gradlew test -Psh3dJars=<dossier> --tests sh3drealtime.ActionRewiringTest` rejoue le test d'intégration contre les jars d'un Sweet Home 3D installé, par exemple la 7.6.1 (`Contents/app` de l'application sous macOS), dont aucun jar n'est publié.
 - `./gradlew runTwoInstances` lance deux Sweet Home 3D isolés avec le plugin ; `-Psh3d=<exécutable>` pour un Sweet Home 3D installé.
 - Publier une release : pousser un tag `v<version>`, où `<version>` est celle de `src/main/resources/ApplicationPlugin.properties`.
 - [Checklist manuelle de l'interface](docs/checklist-manuelle.md), à passer avant une release.

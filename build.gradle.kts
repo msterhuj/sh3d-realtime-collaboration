@@ -45,6 +45,12 @@ tasks.test {
     val sh3p = tasks.jar.flatMap { it.archiveFile }
     inputs.file(sh3p)
     systemProperty("sh3drealtime.sh3p", sh3p.get().asFile.path)
+    // Sweet Home 3D's macOS window code uses it, as its launcher allows.
+    jvmArgs("--add-exports=java.desktop/com.apple.eawt=ALL-UNNAMED")
+    // No 7.6.1 jar is published: -Psh3dJars=<folder of an installed Sweet Home 3D's jars> tests against it.
+    providers.gradleProperty("sh3dJars").orNull?.let {
+        classpath = classpath - sweetHome3D + fileTree(it) { include("*.jar") }
+    }
 }
 
 tasks.register("runTwoInstances") {
