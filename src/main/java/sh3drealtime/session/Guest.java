@@ -390,13 +390,13 @@ public final class Guest implements Session {
         Socket socket = connect(address, port);
         edt.execute(() -> {
           if (closed) {
-            closeQuietly(socket);
+            Connection.closeQuietly(socket);
             return;
           }
           try {
             handshake(new Connection(socket, "sh3drealtime-host", Connection.MAX_FRAME));
           } catch (IOException e) {
-            closeQuietly(socket);
+            Connection.closeQuietly(socket);
             attempt();
           }
         });
@@ -678,14 +678,6 @@ public final class Guest implements Session {
     }
     tell(Bye.CONTENT_REFUSED);
 
-  }
-
-  private static void closeQuietly(Socket socket) {
-    try {
-      socket.close();
-    } catch (IOException ignored) {
-      // Already closed.
-    }
   }
 
   private static final class Received {

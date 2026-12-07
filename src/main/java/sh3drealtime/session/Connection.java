@@ -276,11 +276,11 @@ final class Connection {
     return null;
   }
 
-  private static void closeQuietly(Closeable closeable) {
+  static void closeQuietly(Closeable closeable) {
     try {
       closeable.close();
     } catch (IOException ignored) {
-      // Nothing left to read from it.
+      // Already unusable.
     }
   }
 }
