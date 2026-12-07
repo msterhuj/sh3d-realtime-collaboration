@@ -7,6 +7,7 @@ import static sh3drealtime.session.Protocol.BATCH;
 import static sh3drealtime.session.Protocol.CHALLENGE;
 import static sh3drealtime.session.Protocol.CHUNK;
 import static sh3drealtime.session.Protocol.DEPARTED;
+import static sh3drealtime.session.Protocol.FINGERPRINT;
 import static sh3drealtime.session.Protocol.HELLO;
 import static sh3drealtime.session.Protocol.HOST_ID;
 import static sh3drealtime.session.Protocol.OPS;
@@ -84,6 +85,8 @@ public final class Host {
   private final Version version;
   private final String password;
   private final Ticker ticker;
+  private final Ticker fingerprints;
+  private final long sharedHomeId = RANDOM.nextLong();
   /** Welcomed guests, which batches go to. */
   private final List<GuestLink> guests = new ArrayList<>();
   /** Every open connection, welcomed or not. */
@@ -108,6 +111,7 @@ public final class Host {
     this.inbox = new Inbox<>(edt, this::receive);
     synced.trackHome();
     ticker = new Ticker(edt, Protocol.FLUSH_MS, this::flush);
+    fingerprints = new Ticker(edt, Protocol.FINGERPRINT_MS, this::sendFingerprint);
     Thread acceptor = new Thread(this::accept, "sh3drealtime-accept");
     acceptor.setDaemon(true);
     acceptor.start();
@@ -150,6 +154,7 @@ public final class Host {
   public void close() {
     closed = true;
     ticker.stop();
+    fingerprints.stop();
     try {
       server.close();
     } catch (IOException ignored) {
@@ -239,7 +244,7 @@ public final class Host {
           return;
         }
         guest.name = cut(in.readUTF());
-        in.readInt();
+        guest.previousId = in.readInt();
         guest.nonce = new byte[32];
         RANDOM.nextBytes(guest.nonce);
         guest.connection.send(Protocol.frame(CHALLENGE, out -> out.write(guest.nonce)));
@@ -271,6 +276,9 @@ public final class Host {
     List<Received> run = new ArrayList<>();
     for (Received received : frames) {
       GuestLink guest = received.guest;
+      if (guest.dropped) {
+        continue;
+      }
       try {
         DataInputStream in = Protocol.read(received.frame);
         int tag = in.readUnsignedByte();
@@ -366,7 +374,8 @@ public final class Host {
 
   /**
    * Sends the full state between two batches, so that the batches of seq > S follow it on the same link. Runs in an
-   * EDT task of its own, hence between two drains of the inbox.
+   * EDT task of its own, hence between two drains of the inbox. A guest reconnecting has its previous connection
+   * closed first, and what it had sent there and was not applied yet dropped: it sends it again after the state.
    */
   private void welcome(GuestLink guest) {
     if (!connected.contains(guest)) {
@@ -375,6 +384,17 @@ public final class Host {
     if (closed) {
       guest.connection.bye(Bye.LEFT);
       return;
+    }
+    if (guest.previousId != HOST_ID) {
+      for (GuestLink previous : guests) {
+        if (previous.id == guest.previousId) {
+          previous.dropped = true;
+          previous.waiting.clear();
+          previous.connection.close();
+          departed(previous, Bye.LOST);
+          break;
+        }
+      }
     }
     flush();
     guest.id = ++lastParticipantId;
@@ -388,7 +408,10 @@ public final class Host {
     for (GuestLink other : guests) {
       other.connection.send(arrived);
     }
-    guest.connection.send(Protocol.frame(WELCOME, out -> out.writeInt(guest.id)));
+    guest.connection.send(Protocol.frame(WELCOME, out -> {
+      out.writeInt(guest.id);
+      out.writeLong(sharedHomeId);
+    }));
     for (Map.Entry<Integer, String> participant : participants().entrySet()) {
       guest.connection.send(arrived(participant.getKey(), participant.getValue()));
     }
@@ -439,6 +462,27 @@ public final class Host {
     }
   }
 
+  /** Sends the fingerprint of the shared home at the current seq, unless an operation waits for its contents. */
+  private void sendFingerprint() {
+    if (closed || guests.isEmpty()) {
+      return;
+    }
+    flush();
+    for (GuestLink guest : guests) {
+      if (!guest.waiting.isEmpty()) {
+        return;
+      }
+    }
+    String fingerprint = synced.fingerprint();
+    byte[] frame = Protocol.frame(FINGERPRINT, out -> {
+      out.writeLong(seq);
+      out.writeUTF(fingerprint);
+    });
+    for (GuestLink guest : guests) {
+      guest.connection.send(frame);
+    }
+  }
+
   private void broadcast(int origin, long opId, List<Op> ops) {
     long batchSeq = ++seq;
     byte[] frame = Protocol.frame(BATCH, out -> {
@@ -473,6 +517,10 @@ public final class Host {
     volatile boolean authenticated;
     byte[] nonce;
     int id = HOST_ID;
+    /** The id this guest had before reconnecting, or {@link Protocol#HOST_ID}. */
+    int previousId;
+    /** Replaced by a reconnection of the same guest: what it sent and was not applied yet is dropped. */
+    boolean dropped;
     String name;
 
     GuestLink(Contents.Peer peer) {

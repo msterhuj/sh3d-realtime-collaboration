@@ -12,6 +12,7 @@ import com.eteks.sweethome3d.model.PatternsCatalog;
 import com.eteks.sweethome3d.model.TexturesCatalog;
 import com.eteks.sweethome3d.model.UserPreferences;
 import com.eteks.sweethome3d.tools.URLContent;
+import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -48,7 +49,7 @@ final class SessionHarness implements AutoCloseable {
   private final Path catalogFolder;
   private final String password;
   private final Participant host;
-  private final Host hostSession;
+  private Host hostSession;
   private final List<Participant> guests = new ArrayList<>();
   private final List<Link> links = new ArrayList<>();
 
@@ -58,9 +59,13 @@ final class SessionHarness implements AutoCloseable {
     Files.write(catalogFolder.resolve("chair.obj"), "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n".getBytes(StandardCharsets.US_ASCII));
     host = new Participant("host");
     host.edit(home -> hostSetup.accept(host));
-    hostSession = host.call(home -> {
+    hostSession = openHost(0);
+  }
+
+  private Host openHost(int port) throws Exception {
+    return host.call(home -> {
       try {
-        return Host.open(home, host.preferences, host.executor, InetAddress.getLoopbackAddress(), 0, VERSION,
+        return Host.open(home, host.preferences, host.executor, InetAddress.getLoopbackAddress(), port, VERSION,
             HOST_NAME, password, new Host.Listener() {
               @Override
               public void remoteApplied() {
@@ -145,6 +150,16 @@ final class SessionHarness implements AutoCloseable {
               @Override
               public void closed(Bye reason) {
                 guest.events.add("closed " + reason);
+              }
+
+              @Override
+              public void reconnecting(Bye cause) {
+                guest.events.add("reconnecting " + cause);
+              }
+
+              @Override
+              public void reconnected() {
+                guest.events.add("reconnected");
               }
 
               @Override
@@ -255,6 +270,13 @@ final class SessionHarness implements AutoCloseable {
     });
   }
 
+  /** Closes the host's home to the network, then opens it again on the same port. */
+  void reopenHost() throws Exception {
+    int port = port();
+    closeHost();
+    hostSession = openHost(port);
+  }
+
   @Override
   public void close() throws Exception {
     for (Link link : links) {
@@ -279,7 +301,7 @@ final class SessionHarness implements AutoCloseable {
     final Home home = new Home();
     final UserPreferences preferences;
     final ExecutorService executor;
-    /** Arrival and end notifications of a guest, in order; touched on its executor only. */
+    /** Arrival, reconnection and end notifications of a guest, in order; touched on its executor only. */
     final List<String> events = new ArrayList<>();
     /** Arrivals and departures of others told to this participant, in order; touched on its executor only. */
     final List<String> presence = new ArrayList<>();
@@ -389,24 +411,33 @@ final class SessionHarness implements AutoCloseable {
     }
   }
 
-  /** A TCP relay between a guest and the host whose directions can stop carrying, like a stalled network. */
+  /**
+   * A TCP relay between a guest and the host, like a network: it can stall what it carries, go down and come back
+   * up, or drop the guest's side alone. Each connection the guest makes goes through it.
+   */
   static final class Link implements AutoCloseable {
-    private final ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
-    private final List<Socket> sockets = Collections.synchronizedList(new ArrayList<>());
-    private volatile boolean upStopped;
-    private volatile boolean downStopped;
+    private final ServerSocket server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
+    private final List<Pair> pairs = Collections.synchronizedList(new ArrayList<>());
+    private volatile boolean down;
 
     private Link(int hostPort) throws IOException {
       Thread accept = new Thread(() -> {
-        try {
-          Socket guestSide = server.accept();
-          Socket hostSide = new Socket(InetAddress.getLoopbackAddress(), hostPort);
-          sockets.add(guestSide);
-          sockets.add(hostSide);
-          pump(guestSide.getInputStream(), hostSide.getOutputStream(), () -> upStopped);
-          pump(hostSide.getInputStream(), guestSide.getOutputStream(), () -> downStopped);
-        } catch (IOException e) {
-          // Closed.
+        while (true) {
+          try {
+            Socket guestSide = server.accept();
+            if (down) {
+              guestSide.close();
+              continue;
+            }
+            Pair pair = new Pair(guestSide, new Socket(InetAddress.getLoopbackAddress(), hostPort));
+            pairs.add(pair);
+            pair.pump(guestSide, pair.hostSide, () -> pair.upStopped);
+            pair.pump(pair.hostSide, guestSide, () -> pair.downStopped);
+          } catch (IOException e) {
+            if (server.isClosed()) {
+              return;
+            }
+          }
         }
       }, "link-accept");
       accept.setDaemon(true);
@@ -417,47 +448,100 @@ final class SessionHarness implements AutoCloseable {
       return server.getLocalPort();
     }
 
-    /** Stops or resumes carrying bytes guest → host ({@code up}) and host → guest ({@code down}). */
+    /**
+     * Stops or resumes carrying bytes guest → host ({@code up}) and host → guest ({@code down}) on the current
+     * connections; later ones carry.
+     */
     void carry(boolean up, boolean down) {
-      upStopped = !up;
-      downStopped = !down;
+      for (Pair pair : snapshot()) {
+        pair.upStopped = !up;
+        pair.downStopped = !down;
+      }
     }
 
-    private void pump(InputStream in, OutputStream out, BooleanSupplier stopped) {
-      Thread thread = new Thread(() -> {
-        byte[] buffer = new byte[8192];
-        try {
-          while (true) {
-            int read = in.read(buffer);
-            if (read < 0) {
-              break;
-            }
-            // Holds what was read while stopped, so that nothing passes once stopped.
-            while (stopped.getAsBoolean()) {
-              Thread.sleep(10);
-            }
-            out.write(buffer, 0, read);
-          }
-        } catch (IOException | InterruptedException e) {
-          // Closed.
-        }
-        close();
-      }, "link-pump");
-      thread.setDaemon(true);
-      thread.start();
+    /** Breaks every connection, losing what they held, and refuses new ones until {@link #up}. */
+    void down() {
+      down = true;
+      for (Pair pair : snapshot()) {
+        pair.close();
+      }
+    }
+
+    void up() {
+      down = false;
+    }
+
+    /** Breaks the guest's side of every connection; the host's side stays open and silent. */
+    void dropGuestSide() {
+      for (Pair pair : snapshot()) {
+        pair.dropped = true;
+        Pair.closeQuietly(pair.guestSide);
+      }
+    }
+
+    private List<Pair> snapshot() {
+      synchronized (pairs) {
+        return new ArrayList<>(pairs);
+      }
     }
 
     @Override
     public void close() {
-      try {
-        server.close();
-        synchronized (sockets) {
-          for (Socket socket : sockets) {
-            socket.close();
+      down();
+      Pair.closeQuietly(server);
+    }
+
+    private static final class Pair {
+      final Socket guestSide;
+      final Socket hostSide;
+      volatile boolean upStopped;
+      volatile boolean downStopped;
+      volatile boolean dropped;
+
+      Pair(Socket guestSide, Socket hostSide) {
+        this.guestSide = guestSide;
+        this.hostSide = hostSide;
+      }
+
+      void pump(Socket from, Socket to, BooleanSupplier stopped) {
+        Thread thread = new Thread(() -> {
+          byte[] buffer = new byte[8192];
+          try {
+            InputStream in = from.getInputStream();
+            OutputStream out = to.getOutputStream();
+            while (true) {
+              int read = in.read(buffer);
+              if (read < 0) {
+                break;
+              }
+              // Holds what was read while stopped, so that nothing passes once stopped.
+              while (stopped.getAsBoolean()) {
+                Thread.sleep(10);
+              }
+              out.write(buffer, 0, read);
+            }
+          } catch (IOException | InterruptedException e) {
+            // Closed.
           }
+          if (!dropped) {
+            close();
+          }
+        }, "link-pump");
+        thread.setDaemon(true);
+        thread.start();
+      }
+
+      void close() {
+        closeQuietly(guestSide);
+        closeQuietly(hostSide);
+      }
+
+      static void closeQuietly(Closeable closeable) {
+        try {
+          closeable.close();
+        } catch (IOException ignored) {
+          // Already closed.
         }
-      } catch (IOException ignored) {
-        // Already closed.
       }
     }
   }

@@ -350,6 +350,129 @@ public final class SyncedHome {
   }
 
   /**
+   * Merges the full state received on reconnecting with what was done here since the host last acknowledged it
+   * (ADR 0009), and returns what to send again: a pair or custom property written here whose value differs from
+   * the state, a creation the state lacks, a deletion of an object the state has. Everything else takes the state,
+   * its deletions included. Every pending write is dropped: those returned are the only ones left.
+   */
+  public List<Op> merge(List<Op> state) {
+    Set<List<Object>> written = new HashSet<>();
+    Set<String> created = new HashSet<>();
+    Set<String> deleted = new HashSet<>();
+    List<List<Op>> local = new ArrayList<>(unacknowledged.values());
+    local.add(collect());
+    for (List<Op> ops : local) {
+      for (Op op : ops) {
+        if (op instanceof Creation) {
+          created.add(op.id);
+        } else if (op instanceof Deletion) {
+          deleted.add(op.id);
+        } else {
+          written.add(pair(op));
+        }
+      }
+    }
+    unacknowledged.clear();
+    pendingExistence.clear();
+    for (Entry entry : entries.values()) {
+      Arrays.fill(entry.pending, 0);
+      entry.pendingCustom.clear();
+    }
+    List<Op> deletions = new ArrayList<>();
+    List<Op> creations = new ArrayList<>();
+    List<Op> writes = new ArrayList<>();
+    Map<String, Map<String, Object>> custom = new HashMap<>();
+    startApplying();
+    try {
+      for (Op op : state) {
+        custom.computeIfAbsent(op.id, id -> new HashMap<>());
+        Entry entry = entries.get(op.id);
+        if (op instanceof Creation) {
+          Creation authoritative = (Creation) op;
+          if (entry != null && entry.kind != authoritative.kind) {
+            delete(op.id);
+            entry = null;
+          }
+          if (entry == null) {
+            if (deleted.contains(op.id)) {
+              deletions.add(new Deletion(op.id));
+            } else {
+              try {
+                create(authoritative);
+              } catch (UnknownReference e) {
+                // The state creates levels before what they hold.
+              }
+            }
+          } else {
+            for (int g = 0; g < entry.groups.length; g++) {
+              merge(entry, new Update(entry.kind, op.id, g, authoritative.groups[g]), written, writes);
+            }
+          }
+        } else if (op instanceof Update) {
+          if (entry != null) {
+            merge(entry, op, written, writes);
+          }
+        } else if (op instanceof CustomProperty) {
+          custom.get(op.id).put(((CustomProperty) op).key, ((CustomProperty) op).value);
+        }
+      }
+      for (Map.Entry<String, Map<String, Object>> object : custom.entrySet()) {
+        Entry entry = entries.get(object.getKey());
+        if (entry == null) {
+          continue;
+        }
+        Set<String> keys = new TreeSet<>(entry.custom.keySet());
+        keys.addAll(object.getValue().keySet());
+        for (String key : keys) {
+          merge(entry, new CustomProperty(entry.id, key, object.getValue().get(key)), written, writes);
+        }
+      }
+      for (Entry entry : new ArrayList<>(entries.values())) {
+        if (entries.get(entry.id) != entry || custom.containsKey(entry.id)) {
+          continue;
+        }
+        if (created.contains(entry.id)) {
+          creations.addAll(state(entry));
+        } else {
+          delete(entry.id);
+        }
+      }
+    } finally {
+      finishApplying();
+    }
+    for (Entry entry : entries.values()) {
+      entry.readGroups();
+    }
+    List<Op> resent = new ArrayList<>(deletions);
+    resent.addAll(creations);
+    resent.addAll(writes);
+    return resent;
+  }
+
+  /** Keeps the local value of a pair written here that differs from the state's, else writes the state's. */
+  private void merge(Entry entry, Op authoritative, Set<List<Object>> written, List<Op> writes) {
+    Op local;
+    if (authoritative instanceof Update) {
+      Update update = (Update) authoritative;
+      if (Arrays.deepEquals(entry.groups[update.group], update.values)) {
+        return;
+      }
+      local = new Update(entry.kind, entry.id, update.group, entry.groups[update.group]);
+    } else {
+      CustomProperty property = (CustomProperty) authoritative;
+      if (Objects.deepEquals(entry.custom.get(property.key), property.value)) {
+        return;
+      }
+      local = new CustomProperty(entry.id, property.key, entry.custom.get(property.key));
+    }
+    if (written.contains(pair(authoritative))) {
+      writes.add(local);
+    } else {
+      write(entry, authoritative, 0);
+    }
+  }
+
+  /**
    * From the known copy: every group of the fixed objects, then one creation per object, kind by kind in home order,
    * each followed by its custom properties.
    */

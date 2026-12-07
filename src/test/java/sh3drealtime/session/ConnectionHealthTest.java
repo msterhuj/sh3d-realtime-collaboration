@@ -23,23 +23,20 @@ class ConnectionHealthTest {
 
       cut.link.carry(false, false);
       long start = System.nanoTime();
-      assertEquals(Arrays.asList("joined", "closed LOST"), cut.awaitEvents(2));
+      assertEquals(Arrays.asList("joined", "reconnecting LOST", "reconnected"), cut.awaitEvents(3));
       long elapsedMs = (System.nanoTime() - start) / 1_000_000;
 
       // Silence counts from the last frame received, at most a ping period before the link stopped.
       assertTrue(elapsedMs >= Connection.SILENCE_MS - Connection.PING_MS, elapsedMs + " ms");
       assertTrue(elapsedMs < Connection.SILENCE_MS + 1_000, elapsedMs + " ms");
-      long deadline = System.currentTimeMillis() + 3_000;
-      while (session.hostGuestCount() != 1 && System.currentTimeMillis() < deadline) {
-        Thread.sleep(20);
-      }
-      assertEquals(1, session.hostGuestCount());
+      session.awaitCalm();
+      assertEquals(2, session.hostGuestCount());
       assertEquals(Arrays.asList("joined"), idle.awaitEvents(1), "pings keep an idle link alive");
     }
   }
 
   @Test
-  void aGuestThatCantKeepUpIsCutWithBye() throws Exception {
+  void aGuestThatCantKeepUpIsCutWithByeAndReconnects() throws Exception {
     try (SessionHarness session = SessionHarness.start(0, host -> {
       for (int i = 0; i < 3000; i++) {
         host.home.addPieceOfFurniture(host.newPiece(CHAIR));
@@ -62,7 +59,9 @@ class ConnectionHealthTest {
       }
       slow.link.carry(true, true);
 
-      assertEquals(Arrays.asList("joined", "closed SLOW"), slow.awaitEvents(2));
+      assertEquals(Arrays.asList("joined", "reconnecting SLOW", "reconnected"), slow.awaitEvents(3));
+      session.awaitCalm();
+      assertEquals(1, session.hostGuestCount());
     }
   }
 
