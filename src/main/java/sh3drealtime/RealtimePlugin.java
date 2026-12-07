@@ -268,13 +268,20 @@ public class RealtimePlugin extends Plugin {
     connecting.setVisible(true);
   }
 
-  /** Opens the window of an arrival, whose plug-in is created during newHome(). */
+  /**
+   * Opens the window of an arrival, whose plug-in is created during newHome(), with a home of the host's wall height,
+   * which newHome() takes from the preferences.
+   */
   private void openArrivalWindow(Arrival arrival) {
     pendingArrival = arrival;
+    UserPreferences preferences = getUserPreferences();
+    float wallHeight = preferences.getNewWallHeight();
     boolean handedOver;
     try {
+      preferences.setNewWallHeight(arrival.guest.wallHeight());
       getHomeController().newHome();
     } finally {
+      preferences.setNewWallHeight(wallHeight);
       handedOver = pendingArrival == null;
       pendingArrival = null;
     }

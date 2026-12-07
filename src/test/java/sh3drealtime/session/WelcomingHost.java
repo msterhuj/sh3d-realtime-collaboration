@@ -31,6 +31,7 @@ public final class WelcomingHost implements AutoCloseable {
       writeFrame(out, Protocol.frame(Protocol.WELCOME, frame -> {
         frame.writeInt(1);
         frame.writeLong(1);
+        frame.writeFloat(250);
       }));
     } catch (IOException e) {
       // Closed.

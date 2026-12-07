@@ -1297,12 +1297,16 @@ public final class SyncedHome {
     return ops;
   }
 
-  /** A hash of the synchronized state, object by object in id order, ignoring collection order. */
+  /**
+   * A hash of the synchronized state, object by object in id order, ignoring collection order, and of the home's wall
+   * height, fixed at its creation.
+   */
   public String fingerprint() {
     refreshStructure();
     try {
       MessageDigest digest = MessageDigest.getInstance("SHA-1");
       DataOutputStream out = new DataOutputStream(new DigestOutputStream(NULL_OUTPUT, digest));
+      out.writeFloat(home.getWallHeight());
       for (Entry entry : new TreeMap<>(entries).values()) {
         for (Op op : entry.state(0)) {
           if (op instanceof Creation && entry.kind.isFurniture()) {

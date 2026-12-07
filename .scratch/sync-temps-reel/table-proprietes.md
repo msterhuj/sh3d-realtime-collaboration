@@ -32,7 +32,7 @@ Asset du ticket [Granularité des opérations et groupes de propriétés](issues
 | caméras mémorisées | `storedCameras` | liste transmise en entière ; chaque `Camera` avec id, nom, x, y, z, yaw, pitch, fieldOfView, time, lens, renderer |
 
 Non synchronisés :
-- `wallHeight` (`final`, vient de l'état initial, ticket 09) ;
+- `wallHeight` (`final`, vient du `WELCOME` : la fenêtre de l'invité est créée avec, ticket 09 ; comprise dans l'empreinte) ;
 - `name`, `modified`, `recovered`, `repaired`, `version`, `visualProperties`, `furnitureAdditionalProperties` (propres à chaque fenêtre ou fichier) ;
 - `camera`, `topCamera`, `observerCamera`, `selectedLevel`, `allLevelsSelection`, la sélection, le tri et les colonnes du tableau de meubles (état de vue).
 

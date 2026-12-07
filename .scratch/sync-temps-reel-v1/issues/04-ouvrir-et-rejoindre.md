@@ -23,3 +23,4 @@
 - « Quitter la session » et « Fermer au réseau » agissent sans confirmation ni copie locale (tickets 18 et 20). Une coupure après l'arrivée rend la fenêtre ordinaire avec un message simple, en attendant la reconnexion (ticket 19) et le dialogue de fin subie (ticket 20).
 - Hôte injoignable : message avec l'adresse et quoi vérifier, puis dialogue « Rejoindre » rouvert prérempli, déjà fait ici (case d'interface du ticket 05, pour la partie « hôte injoignable »).
 - La nouvelle fenêtre ne s'ouvre qu'au `WELCOME` de l'hôte : la connexion et la poignée de main (10 s au plus) se font derrière un dialogue avec « Annuler » dans la fenêtre qui rejoint ; un hôte injoignable, muet, un mot de passe faux ou une autre version n'ouvrent donc aucune fenêtre.
+- Le `Home` de la nouvelle fenêtre est créé avec la hauteur des murs de l'hôte, reçue dans le `WELCOME` (`wallHeight` est `final`) : `newHome()` la prend des préférences, réglées le temps de l'appel.

@@ -1,10 +1,15 @@
 package sh3drealtime.session;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
+import com.eteks.sweethome3d.io.DefaultUserPreferences;
+import com.eteks.sweethome3d.model.Home;
 import java.io.File;
 import java.util.Arrays;
+import java.util.HashSet;
 import org.junit.jupiter.api.Test;
+import sh3drealtime.sync.SyncedHome;
 
 class ArrivalTest {
   @Test
@@ -27,6 +32,30 @@ class ArrivalTest {
         assertEquals("closed LEFT", session.guest(i).awaitEvents(2).get(1));
       }
     }
+  }
+
+  @Test
+  void aGuestHomeHasTheHostsWallHeightWhichTheFingerprintCovers() throws Exception {
+    try (SessionHarness session = SessionHarness.start(1, host -> host.home = new Home(321))) {
+      assertEquals(321f, (float) session.guest(1).call(Home::getWallHeight));
+      assertEquals(1, new HashSet<>(session.fingerprints()).size(), "fingerprints");
+      assertNotEquals(fingerprint(new Home(250)), fingerprint(new Home(321)));
+    }
+  }
+
+  private static String fingerprint(Home home) {
+    return new SyncedHome(home, new DefaultUserPreferences(), new SyncedHome.ModalWindows() {
+      @Override
+      public boolean modalWindowShown() {
+        return false;
+      }
+
+      @Override
+      public void editedUnderModalWindow(Object object, int author) {}
+
+      @Override
+      public void deletedUnderModalWindow(Object object, int author) {}
+    }).fingerprint();
   }
 
   @Test
