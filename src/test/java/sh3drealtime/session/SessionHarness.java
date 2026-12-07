@@ -17,6 +17,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -179,6 +180,23 @@ final class SessionHarness implements AutoCloseable {
         edit.accept(home);
         return null;
       });
+    }
+
+    /**
+     * Holds this participant's executor, after {@code edit}, until the returned latch is released: what it
+     * receives meanwhile, and what it sends, queues up.
+     */
+    CountDownLatch hold(Consumer<Home> edit) {
+      CountDownLatch release = new CountDownLatch(1);
+      executor.execute(() -> {
+        edit.accept(home);
+        try {
+          release.await();
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+      });
+      return release;
     }
 
     /** A new piece of the default catalog, not yet added to the home. */

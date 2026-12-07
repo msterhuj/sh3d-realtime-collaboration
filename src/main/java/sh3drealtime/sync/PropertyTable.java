@@ -1,6 +1,7 @@
 package sh3drealtime.sync;
 
 import com.eteks.sweethome3d.model.CatalogPieceOfFurniture;
+import com.eteks.sweethome3d.model.CollectionListener;
 import com.eteks.sweethome3d.model.Content;
 import com.eteks.sweethome3d.model.Home;
 import com.eteks.sweethome3d.model.HomeObject;
@@ -46,8 +47,25 @@ final class PropertyTable {
       }
 
       @Override
-      void add(Home home, HomeObject object) {
-        home.addPieceOfFurniture((HomePieceOfFurniture) object);
+      List<HomePieceOfFurniture> objects(Home home) {
+        return home.getFurniture();
+      }
+
+      @Override
+      void add(Home home, HomeObject object, int index) {
+        home.addPieceOfFurniture((HomePieceOfFurniture) object, index);
+      }
+
+      @Override
+      void remove(Home home, HomeObject object) {
+        home.deletePieceOfFurniture((HomePieceOfFurniture) object);
+      }
+
+      @Override
+      Runnable listen(Home home, CollectionListener<HomeObject> listener) {
+        CollectionListener<HomePieceOfFurniture> furnitureListener = cast(listener);
+        home.addFurnitureListener(furnitureListener);
+        return () -> home.removeFurnitureListener(furnitureListener);
       }
     };
 
@@ -64,7 +82,16 @@ final class PropertyTable {
     /** Builds an object from its creation fields, before any group is applied. */
     abstract HomeObject create(String id, Object[] creation, UserPreferences preferences);
 
-    abstract void add(Home home, HomeObject object);
+    /** The objects of this kind in the home, in collection order. */
+    abstract List<? extends HomeObject> objects(Home home);
+
+    /** Adds at {@code index}, already within bounds. */
+    abstract void add(Home home, HomeObject object, int index);
+
+    abstract void remove(Home home, HomeObject object);
+
+    /** Registers {@code listener} for additions and deletions of this kind; returns its unregistration. */
+    abstract Runnable listen(Home home, CollectionListener<HomeObject> listener);
 
     Object[] readCreation(HomeObject object) {
       return read(creation, object);
@@ -160,6 +187,11 @@ final class PropertyTable {
   @SuppressWarnings("unchecked")
   private static <T, V> Property property(String name, Type type, Function<T, V> getter, BiConsumer<T, V> setter) {
     return new Property(name, type, (Function<Object, Object>) getter, (BiConsumer<Object, Object>) setter);
+  }
+
+  @SuppressWarnings("unchecked")
+  private static <T> CollectionListener<T> cast(CollectionListener<HomeObject> listener) {
+    return (CollectionListener<T>) (CollectionListener<?>) listener;
   }
 
   private static Group group(String name, Property... properties) {

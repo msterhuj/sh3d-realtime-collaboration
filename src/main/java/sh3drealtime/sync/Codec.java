@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import sh3drealtime.sync.Op.Creation;
+import sh3drealtime.sync.Op.Deletion;
 import sh3drealtime.sync.Op.Update;
 import sh3drealtime.sync.PropertyTable.Group;
 import sh3drealtime.sync.PropertyTable.Kind;
@@ -15,6 +16,7 @@ import sh3drealtime.sync.PropertyTable.Property;
 public final class Codec {
   private static final int CREATION = 0;
   private static final int UPDATE = 1;
+  private static final int DELETION = 2;
   private static final Kind[] KINDS = Kind.values();
 
   private Codec() {}
@@ -40,40 +42,46 @@ public final class Codec {
   }
 
   static void write(DataOutputStream out, Op op) throws IOException {
-    out.writeByte(op instanceof Creation ? CREATION : UPDATE);
-    out.writeByte(op.kind.ordinal());
-    out.writeUTF(op.id);
     if (op instanceof Creation) {
       Creation creation = (Creation) op;
-      writeValues(out, op.kind.creation, creation.creation);
-      for (int g = 0; g < op.kind.groups.size(); g++) {
-        writeValues(out, op.kind.groups.get(g).properties, creation.groups[g]);
+      out.writeByte(CREATION);
+      out.writeByte(creation.kind.ordinal());
+      out.writeUTF(op.id);
+      out.writeInt(creation.index);
+      writeValues(out, creation.kind.creation, creation.creation);
+      for (int g = 0; g < creation.kind.groups.size(); g++) {
+        writeValues(out, creation.kind.groups.get(g).properties, creation.groups[g]);
       }
-    } else {
+    } else if (op instanceof Update) {
       Update update = (Update) op;
+      out.writeByte(UPDATE);
+      out.writeByte(update.kind.ordinal());
+      out.writeUTF(op.id);
       out.writeByte(update.group);
-      writeValues(out, op.kind.groups.get(update.group).properties, update.values);
+      writeValues(out, update.kind.groups.get(update.group).properties, update.values);
+    } else {
+      out.writeByte(DELETION);
+      out.writeUTF(op.id);
     }
   }
 
   private static Op read(DataInputStream in) throws IOException {
     int type = in.readUnsignedByte();
-    int kindIndex = in.readUnsignedByte();
-    if (kindIndex >= KINDS.length) {
-      throw new IOException("Unknown kind " + kindIndex);
-    }
-    Kind kind = KINDS[kindIndex];
-    String id = in.readUTF();
     switch (type) {
       case CREATION: {
+        Kind kind = readKind(in);
+        String id = in.readUTF();
+        int index = in.readInt();
         Object[] creation = readValues(in, kind.creation);
         Object[][] groups = new Object[kind.groups.size()][];
         for (int g = 0; g < groups.length; g++) {
           groups[g] = readValues(in, kind.groups.get(g).properties);
         }
-        return new Creation(kind, id, creation, groups);
+        return new Creation(kind, id, index, creation, groups);
       }
       case UPDATE: {
+        Kind kind = readKind(in);
+        String id = in.readUTF();
         int group = in.readUnsignedByte();
         if (group >= kind.groups.size()) {
           throw new IOException("Unknown group " + group + " of " + kind);
@@ -81,9 +89,19 @@ public final class Codec {
         Group table = kind.groups.get(group);
         return new Update(kind, id, group, readValues(in, table.properties));
       }
+      case DELETION:
+        return new Deletion(in.readUTF());
       default:
         throw new IOException("Unknown operation " + type);
     }
+  }
+
+  private static Kind readKind(DataInputStream in) throws IOException {
+    int kindIndex = in.readUnsignedByte();
+    if (kindIndex >= KINDS.length) {
+      throw new IOException("Unknown kind " + kindIndex);
+    }
+    return KINDS[kindIndex];
   }
 
   private static void writeValues(DataOutputStream out, Property[] properties, Object[] values) throws IOException {

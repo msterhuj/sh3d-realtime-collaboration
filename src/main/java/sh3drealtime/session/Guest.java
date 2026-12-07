@@ -3,6 +3,7 @@ package sh3drealtime.session;
 import static sh3drealtime.session.Protocol.BATCH;
 import static sh3drealtime.session.Protocol.HELLO;
 import static sh3drealtime.session.Protocol.OPS;
+import static sh3drealtime.session.Protocol.REFUSAL;
 import static sh3drealtime.session.Protocol.STATE;
 import static sh3drealtime.session.Protocol.WELCOME;
 
@@ -12,6 +13,7 @@ import java.io.DataInputStream;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.Socket;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Executor;
 import sh3drealtime.sync.Codec;
@@ -90,7 +92,7 @@ public final class Guest {
         participantId = in.readInt();
       } else if (tag == STATE && participantId != 0 && !joined) {
         long seq = in.readLong();
-        synced.apply(Codec.readOps(in));
+        synced.apply(Codec.readOps(in), new ArrayList<>());
         lastSeq = seq;
         joined = true;
       } else if (tag == BATCH && joined) {
@@ -103,8 +105,13 @@ public final class Guest {
           synced.acknowledge(opId);
         } else {
           flush();
-          synced.apply(ops);
+          synced.apply(ops, new ArrayList<>());
         }
+      } else if (tag == REFUSAL && joined) {
+        long opId = in.readLong();
+        List<Op> refusals = Codec.readOps(in);
+        flush();
+        synced.align(refusals, opId);
       } else {
         throw new IOException("Unexpected message " + tag);
       }

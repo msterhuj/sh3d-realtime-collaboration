@@ -4,6 +4,7 @@ import static sh3drealtime.session.Protocol.BATCH;
 import static sh3drealtime.session.Protocol.HELLO;
 import static sh3drealtime.session.Protocol.HOST_ID;
 import static sh3drealtime.session.Protocol.OPS;
+import static sh3drealtime.session.Protocol.REFUSAL;
 import static sh3drealtime.session.Protocol.STATE;
 import static sh3drealtime.session.Protocol.WELCOME;
 
@@ -23,8 +24,9 @@ import sh3drealtime.sync.SyncedHome;
 
 /**
  * The host's side of a session, without Swing: it orders every batch, its own and its guests', with a global
- * {@code seq} and broadcasts it to all guests, sender included, which acknowledges it (ADR 0002). Apart from the
- * accept thread, everything runs on the executor standing in for the EDT.
+ * {@code seq} and broadcasts it to all guests, sender included, which acknowledges it (ADR 0002). What it cannot
+ * apply goes back to the sender alone, before that acknowledgement, as a refusal carrying the authoritative state.
+ * Apart from the accept thread, everything runs on the executor standing in for the EDT.
  */
 public final class Host {
   private final SyncedHome synced;
@@ -123,8 +125,15 @@ public final class Host {
         long opId = in.readLong();
         List<Op> ops = Codec.readOps(in);
         flush();
-        synced.apply(ops);
-        broadcast(guest.id, opId, ops);
+        List<Op> refusals = new ArrayList<>();
+        List<Op> applied = synced.apply(ops, refusals);
+        if (!refusals.isEmpty()) {
+          guest.connection.send(Protocol.frame(REFUSAL, out -> {
+            out.writeLong(opId);
+            Codec.writeOps(out, refusals);
+          }));
+        }
+        broadcast(guest.id, opId, applied);
       } else {
         throw new IOException("Unexpected message " + tag);
       }
