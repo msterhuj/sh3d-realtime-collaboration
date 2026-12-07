@@ -158,7 +158,7 @@ public class RealtimePlugin extends Plugin {
    * none, and returns the port opened, {@code port} unless 0.
    */
   int openToNetwork(int port, String name, String password) throws IOException {
-    host = Host.open(getHome(), getUserPreferences(), EDT, null, port, version(), name, password,
+    host = Host.open(getHome(), getUserPreferences(), EDT, port, version(), name, password,
         new Host.Listener() {
           @Override
           public void remoteApplied() {

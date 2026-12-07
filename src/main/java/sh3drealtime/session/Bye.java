@@ -18,7 +18,7 @@ public enum Bye {
   CONTENT_REFUSED,
   /** The guest's home no longer matches the host's fingerprint. */
   DIVERGED,
-  /** Reconnection attempts failed for {@link Guest#reconnectWindowMs}. */
+  /** Reconnection attempts failed for {@link Guest#RECONNECT_WINDOW_MS}. */
   GAVE_UP,
   /** The host reconnected to is another opening to the network: the shared home the guest knew is gone. */
   OTHER_HOME;
