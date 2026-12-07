@@ -14,11 +14,16 @@ import com.eteks.sweethome3d.model.PatternsCatalog;
 import com.eteks.sweethome3d.model.TexturesCatalog;
 import com.eteks.sweethome3d.model.UserPreferences;
 import com.eteks.sweethome3d.tools.URLContent;
+import com.eteks.sweethome3d.viewcontroller.FurnitureController;
+import com.eteks.sweethome3d.viewcontroller.HomeFurnitureController;
+import com.eteks.sweethome3d.viewcontroller.PlanController;
+import com.eteks.sweethome3d.viewcontroller.ViewFactory;
 import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
+import java.lang.reflect.Proxy;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -38,6 +43,9 @@ import java.util.concurrent.Executors;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import javax.swing.undo.UndoManager;
+import javax.swing.undo.UndoableEditSupport;
+import sh3drealtime.sync.UndoOutcome;
 
 /**
  * A host and N guests in one JVM, each on a real {@link Home} with its own single-thread executor standing in for
@@ -48,6 +56,8 @@ final class SessionHarness implements AutoCloseable {
   static final Version VERSION = new Version("test", Home.CURRENT_VERSION);
   static final String HOST_NAME = "Alice";
   private static final long CALM_TIMEOUT_MS = 10_000;
+  /** Gives controllers views that do nothing, as in a session without interface. */
+  private static final ViewFactory NO_VIEWS = (ViewFactory) nothing(ViewFactory.class);
 
   private final Path catalogFolder;
   private final String password;
@@ -132,6 +142,19 @@ final class SessionHarness implements AutoCloseable {
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
+  }
+
+  /** An instance of {@code type} whose methods do nothing and return views that do nothing, or default values. */
+  private static Object nothing(Class<?> type) {
+    if (type.isInterface()) {
+      return Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type},
+          (proxy, method, args) -> nothing(method.getReturnType()));
+    } else if (type == boolean.class) {
+      return false;
+    } else if (type.isPrimitive() && type != void.class) {
+      return java.lang.reflect.Array.get(java.lang.reflect.Array.newInstance(type, 1), 0);
+    }
+    return null;
   }
 
   /** Opens an empty home protected by {@code password}, without guests. */
@@ -390,6 +413,10 @@ final class SessionHarness implements AutoCloseable {
     boolean modal;
     /** What happened under a modal window, as {@code edited <id>} or {@code deleted <id>}; on its executor only. */
     final List<String> windowEvents = new ArrayList<>();
+    /** Undoable edits of this participant's controllers; touched on its executor only. */
+    final UndoableEditSupport undoSupport = new UndoableEditSupport();
+    private final UndoManager undoManager = new UndoManager();
+    private PlanController plan;
     private Guest guestSession;
 
     private Participant(String name) {
@@ -400,6 +427,47 @@ final class SessionHarness implements AutoCloseable {
         return thread;
       });
       this.preferences = new TestPreferences(catalogFolder);
+      undoSupport.addUndoableEditListener(event -> undoManager.addEdit(event.getEdit()));
+    }
+
+    /** SH3D's plan controller of this home, whose edits {@link #undo} undoes; on this participant's executor. */
+    PlanController plan() {
+      if (plan == null) {
+        plan = new PlanController(home, preferences, NO_VIEWS, null, undoSupport);
+      }
+      return plan;
+    }
+
+    /** SH3D's furniture controller of this home, whose edits {@link #undo} undoes; on this participant's executor. */
+    FurnitureController furniture() {
+      return new FurnitureController(home, preferences, NO_VIEWS, null, undoSupport);
+    }
+
+    /** SH3D's edit window controller of the selected furniture, whose edits {@link #undo} undoes. */
+    HomeFurnitureController furnitureWindow() {
+      return new HomeFurnitureController(home, preferences, NO_VIEWS, null, undoSupport);
+    }
+
+    /** As the rewired undo action: before, SH3D's undo, after. */
+    UndoOutcome undo() throws Exception {
+      return undoOrRedo(undoManager::undo);
+    }
+
+    UndoOutcome redo() throws Exception {
+      return undoOrRedo(undoManager::redo);
+    }
+
+    private UndoOutcome undoOrRedo(Runnable action) throws Exception {
+      return call(home -> {
+        if (this == host) {
+          hostSession.beforeUndo();
+          action.run();
+          return hostSession.undone();
+        }
+        guestSession.beforeUndo();
+        action.run();
+        return guestSession.undone();
+      });
     }
 
     /** Notes own additions taken back, as {@code withdrawn <reason> <name>}. */

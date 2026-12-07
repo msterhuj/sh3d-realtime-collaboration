@@ -273,6 +273,34 @@ class SessionWindowsTest {
   }
 
   @Test
+  void undoingTheMoveOfAPieceAnotherDeletedLogsThatNothingWasUndoneAndWhoDeletedIt() throws Exception {
+    Home[] homes = hostAndGuest();
+    Home hostHome = homes[0];
+    Home guestHome = homes[1];
+    onEdt(() -> {
+      guestHome.setSelectedItems(guestHome.getFurniture());
+      frames.get(guestHome).getHomeController().getPlanController().moveSelection(50, 0);
+      return null;
+    });
+    float moved = onEdt(() -> piece(guestHome).getX());
+    await(() -> piece(hostHome).getX() == moved);
+    onEdt(() -> {
+      hostHome.deletePieceOfFurniture(piece(hostHome));
+      return null;
+    });
+    await(() -> piece(guestHome) == null);
+
+    onEdt(() -> {
+      run(guestHome, ActionType.UNDO);
+      return null;
+    });
+
+    String log = onEdt(() -> bar(guestHome).window.log.text());
+    assertTrue(log.contains("Nothing undone; written or deleted since by others: " + newPiece().getName() + " (Alice)"),
+        log);
+  }
+
+  @Test
   void anOperationReceivedDuringASaveLeavesTheHomeModified() throws Exception {
     Home[] homes = hostAndGuest();
     Home hostHome = homes[0];

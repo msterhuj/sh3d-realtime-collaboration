@@ -40,6 +40,7 @@ import sh3drealtime.content.SharedContent;
 import sh3drealtime.sync.Codec;
 import sh3drealtime.sync.Op;
 import sh3drealtime.sync.SyncedHome;
+import sh3drealtime.sync.UndoOutcome;
 
 /**
  * A guest's side of a session, without Swing. Local changes apply at once and become pending writes: remote
@@ -201,6 +202,28 @@ public final class Guest {
   /** Display names by participant id, the host's {@link Host#ID} first. */
   public Map<Integer, String> participants() {
     return new TreeMap<>(participants);
+  }
+
+  /**
+   * Before an undo or redo: sends the local changes, so that {@link #undone} sees its effects alone. While
+   * reconnecting, they are only taken as unacknowledged: the reconnection merges them.
+   */
+  public void beforeUndo() {
+    if (live) {
+      flush();
+    } else if (joined && !closed) {
+      List<Op> ops = synced.collect(contents::ready);
+      if (!ops.isEmpty()) {
+        synced.pend(ops, ++lastOpId);
+      }
+    }
+  }
+
+  /** After an undo or redo: keeps what this participant wrote last, sends it, and tells what was kept. */
+  public UndoOutcome undone() {
+    UndoOutcome outcome = synced.undone();
+    flush();
+    return outcome;
   }
 
   long lastSeq() {
@@ -472,6 +495,7 @@ public final class Guest {
    */
   private void handleWaiting() throws IOException {
     List<List<Op>> run = new ArrayList<>();
+    List<Integer> authors = new ArrayList<>();
     while (!closed && !waiting.isEmpty() && contents.resolve(host, waiting.peek().ops)) {
       Received received = waiting.remove();
       if (received.tag == STATE) {
@@ -481,13 +505,16 @@ public final class Guest {
           reconnecting = false;
           lastOpId = 0;
           send(synced.merge(received.ops, contents::ready));
+          synced.disown();
           listener.remoteApplied();
           listener.reconnected();
         } else {
           joined = true;
           // The state always carries the home's settings: only a difference changes the home.
           String before = synced.fingerprint();
-          synced.apply(Collections.singletonList(received.ops), new ArrayList<>());
+          synced.apply(Collections.singletonList(received.ops), Collections.singletonList(UndoOutcome.UNKNOWN_AUTHOR),
+              new ArrayList<>());
+          synced.disown();
           if (!synced.fingerprint().equals(before)) {
             listener.remoteApplied();
           }
@@ -496,26 +523,28 @@ public final class Guest {
       } else if (received.tag == BATCH) {
         lastSeq = received.seq;
         if (received.origin == participantId) {
-          apply(run);
+          apply(run, authors);
           synced.acknowledge(received.opId);
         } else if (!received.ops.isEmpty()) {
           run.add(received.ops);
+          authors.add(received.origin);
         }
       } else {
-        apply(run);
+        apply(run, authors);
         flush();
         synced.align(received.ops, received.opId);
         listener.remoteApplied();
       }
     }
-    apply(run);
+    apply(run, authors);
   }
 
-  private void apply(List<List<Op>> run) {
+  private void apply(List<List<Op>> run, List<Integer> authors) {
     if (!run.isEmpty()) {
       flush();
-      synced.apply(run, new ArrayList<>());
+      synced.apply(run, authors, new ArrayList<>());
       run.clear();
+      authors.clear();
       listener.remoteApplied();
     }
   }

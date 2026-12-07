@@ -110,6 +110,13 @@ Pour chaque fenêtre (meuble, mur, pièce, polyligne, cote, texte, niveau, bouss
 - [ ] Supprimer chez l'autre l'objet dont la fenêtre est ouverte, puis valider : rien ne réapparaît, aucun autre objet ne change, et le journal porte un avertissement après la fermeture. Pour la fenêtre de niveau (double-clic sur l'onglet), supprimer ce niveau : l'onglet voisin ne prend pas les valeurs saisies.
 - [ ] Annuler une fenêtre de modification pendant laquelle l'autre a modifié l'objet : rien ne part.
 
+### Annulation filtrée
+
+- [ ] Bob déplace un meuble, Alice le déplace ailleurs ; Ctrl+Z chez Bob : le meuble reste chez tous là où Alice l'a mis ; le journal de Bob dit « Rien d'annulé » en nommant le meuble et Alice.
+- [ ] Bob supprime un mur joint à un autre ; Ctrl+Z chez Bob : le mur revient chez tous avec le même id, joint ; menu Édition, bouton de la barre d'outils et menu contextuel du plan font de même.
+- [ ] Bob ajoute un niveau, Alice y dessine un mur ; Ctrl+Z chez Bob : le niveau et le mur restent chez tous.
+- [ ] Bob renomme un meuble par sa fenêtre de modification, Alice change sa largeur ; Ctrl+Z chez Bob : le nom revient, la largeur d'Alice reste ; le journal dit « Annulé en partie ».
+
 ### Signalements
 
 _À compléter._
