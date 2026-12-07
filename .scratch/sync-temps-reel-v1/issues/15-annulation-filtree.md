@@ -17,7 +17,7 @@
 ## Comments
 
 - Le résultat est rendu par `Host.undone()` / `Guest.undone()` (`UndoOutcome` : effet + objets laissés tels quels avec leur auteur) et journalisé par `RealtimePlugin.undone` (info, avertissement si sans effet) ; les niveaux de signalement (barre, rien si complète) restent au ticket 21.
-- Non filtré : le déplacement d'un meuble entre groupes (paire « conteneur ») passe toujours, sauf si son groupe revient par la règle des conteneurs.
+- Le déplacement d'un meuble entre groupes (paire « conteneur ») est filtré comme les autres paires : un meuble qu'un autre a mis dans un groupe y reste. SH3D, en défaisant un regroupement, remet ce meuble au niveau supérieur sans le sortir de l'autre groupe ; le filtre retire ce doublon.
 - Auteur d'une cascade dans un bloc de salves de plusieurs auteurs : celui de la dernière salve du bloc (le marqueur « un autre » reste exact, le nom peut ne pas l'être).
 - Annuler l'ajout d'un objet supprimé ailleurs ne produit aucun événement : « sans effet » sans objet nommé.
 - Vérification manuelle dans le vrai Sweet Home 3D : voir docs/checklist-manuelle.md, « Annulation filtrée ».

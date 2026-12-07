@@ -603,8 +603,13 @@ final class SessionHarness implements AutoCloseable {
     }
 
     HomePieceOfFurniture piece(String id) throws Exception {
-      return call(home -> (HomePieceOfFurniture) home.getHomeObjects().stream()
-          .filter(object -> object instanceof HomePieceOfFurniture && object.getId().equals(id)).findFirst().orElse(null));
+      return call(home -> piece(home, id));
+    }
+
+    /** The piece of this id at any depth, or null; on this participant's executor. */
+    HomePieceOfFurniture piece(Home home, String id) {
+      return (HomePieceOfFurniture) home.getHomeObjects().stream()
+          .filter(object -> object instanceof HomePieceOfFurniture && object.getId().equals(id)).findFirst().orElse(null);
     }
   }
 
