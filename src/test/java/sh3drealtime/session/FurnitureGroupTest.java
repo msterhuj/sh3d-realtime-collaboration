@@ -300,7 +300,7 @@ class FurnitureGroupTest {
     return pieces;
   }
 
-  private static List<HomePieceOfFurniture> addChairs(SessionHarness.Participant host, String... ids) {
+  static List<HomePieceOfFurniture> addChairs(SessionHarness.Participant host, String... ids) {
     List<HomePieceOfFurniture> pieces = new ArrayList<>();
     for (int i = 0; i < ids.length; i++) {
       HomePieceOfFurniture piece = new HomePieceOfFurniture(ids[i], host.newPiece(CHAIR));

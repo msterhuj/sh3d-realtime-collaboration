@@ -5,11 +5,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static sh3drealtime.session.SessionHarness.CHAIR;
 
 import com.eteks.sweethome3d.model.Home;
+import com.eteks.sweethome3d.model.HomeFurnitureGroup;
 import com.eteks.sweethome3d.model.HomePieceOfFurniture;
 import com.eteks.sweethome3d.model.Level;
 import com.eteks.sweethome3d.model.Selectable;
 import com.eteks.sweethome3d.model.Wall;
+import com.eteks.sweethome3d.viewcontroller.FurnitureController;
 import com.eteks.sweethome3d.viewcontroller.HomeFurnitureController;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -351,6 +355,54 @@ class UndoTest {
       }
       assertAllEqual(session);
     }
+  }
+
+  @Test
+  void undoingAGroupingLeavesInItsGroupAPieceAnotherMovedThereSince() throws Exception {
+    try (SessionHarness session = SessionHarness.start(1, host -> {
+      List<HomePieceOfFurniture> chairs = FurnitureGroupTest.addChairs(host, "h1", "h2");
+      host.home.deletePieceOfFurniture(chairs.get(0));
+      host.home.deletePieceOfFurniture(chairs.get(1));
+      host.home.addPieceOfFurniture(new HomeFurnitureGroup("H", chairs, 0, false, "H"));
+    })) {
+      SessionHarness.Participant alice = session.guest(1);
+      alice.edit(home -> {
+        home.addPieceOfFurniture(new HomePieceOfFurniture("a", alice.newPiece(CHAIR)));
+        home.addPieceOfFurniture(new HomePieceOfFurniture("b", alice.newPiece(CHAIR)));
+      });
+      session.awaitCalm();
+      alice.edit(home -> {
+        FurnitureController furniture = alice.furniture();
+        furniture.setSelectedFurniture(Arrays.asList(alice.piece(home, "a"), alice.piece(home, "b")));
+        furniture.groupSelectedFurniture();
+      });
+      session.awaitCalm();
+      SessionHarness.Participant bob = session.host();
+      bob.edit(home -> {
+        FurnitureController furniture = bob.furniture();
+        furniture.setSelectedFurniture(Collections.singletonList(bob.piece(home, "a")));
+        furniture.moveSelectedFurnitureBefore(bob.piece(home, "h1"));
+      });
+      session.awaitCalm();
+      assertTrue(FurnitureGroupTest.structure(alice).contains("(a,h1,h2)"), FurnitureGroupTest.structure(alice));
+
+      UndoOutcome outcome = alice.undo();
+      session.awaitCalm();
+
+      assertEquals(Effect.PARTIAL, outcome.effect);
+      assertEquals(Collections.singletonMap(alice.piece("a"), Host.ID), outcome.keptByOthers);
+      for (SessionHarness.Participant participant : session.participants()) {
+        assertEquals(Arrays.asList("(a,h1,h2)", "b"), sorted(FurnitureGroupTest.structure(participant)),
+            participant.name);
+      }
+      assertAllEqual(session);
+    }
+  }
+
+  private static List<String> sorted(String structure) {
+    List<String> top = new ArrayList<>(Arrays.asList(structure.split(",(?![^(]*\\))")));
+    Collections.sort(top);
+    return top;
   }
 
   private static Wall wall(Home home, String id) {

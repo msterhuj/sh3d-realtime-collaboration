@@ -458,6 +458,7 @@ public final class SyncedHome {
     }
     touchedDetached.clear();
     restoreRemoved(others);
+    restoreContainers(others);
     for (HomeObject object : new ArrayList<>(added.values())) {
       Entry known = entries.get(object.getId());
       Integer deleter = deletedBy.get(object);
@@ -568,6 +569,41 @@ public final class SyncedHome {
           writeKnown(entry, op);
         }
       }
+    }
+  }
+
+  /**
+   * Puts back silently in its known group, or at the top of the home, each piece the undo moved whose container
+   * another wrote last. SH3D adds back a piece another moved into a group without taking it out of that group.
+   */
+  private void restoreContainers(Map<Object, Integer> others) {
+    for (HomeObject object : new ArrayList<>(added.values())) {
+      Entry entry = entries.get(object.getId());
+      if (entry == null || entry.object != object || !entry.kind.isFurniture()
+          || entry.writers[CONTAINER_GROUP] == MINE) {
+        continue;
+      }
+      HomePieceOfFurniture piece = (HomePieceOfFurniture) object;
+      String parentId = (String) entry.groups[CONTAINER_GROUP][0];
+      HomeFurnitureGroup parent = group(parentId);
+      if (parentId != null && parent == null) {
+        continue;
+      }
+      boolean wasApplying = applying;
+      applying = true;
+      try {
+        while (parent != null && home.getFurniture().contains(piece)) {
+          home.deletePieceOfFurniture(piece);
+        }
+        if (!(parent == null ? home.getFurniture() : parent.getFurniture()).contains(piece)) {
+          detach(piece);
+          place(piece, parent, (Integer) entry.groups[CONTAINER_GROUP][1]);
+        }
+      } finally {
+        applying = wasApplying;
+      }
+      added.remove(entry.id);
+      others.put(object, entry.writers[CONTAINER_GROUP]);
     }
   }
 
