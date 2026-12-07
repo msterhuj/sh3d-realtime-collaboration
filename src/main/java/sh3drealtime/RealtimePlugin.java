@@ -23,6 +23,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
 import java.util.function.IntConsumer;
 import javax.swing.JComponent;
@@ -284,34 +286,28 @@ public class RealtimePlugin extends Plugin {
         JOptionPane.INFORMATION_MESSAGE, JOptionPane.DEFAULT_OPTION, null, new Object[0]);
     JDialog dialog = pane.createDialog(window(), dialogs.text("openTitle"));
     dialog.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
-    Object[] result = new Object[1];
+    CompletableFuture<List<RefusedContent>> result = new CompletableFuture<>();
     Thread check = new Thread(() -> {
-      Object outcome;
       try {
-        outcome = opening.check((done, total) -> EventQueue.invokeLater(() -> {
+        result.complete(opening.check((done, total) -> EventQueue.invokeLater(() -> {
           bar.setMaximum(total);
           bar.setValue(done);
-        }));
+        })));
       } catch (IOException | RuntimeException e) {
-        outcome = e;
+        result.completeExceptionally(e);
       }
-      Object checkedOutcome = outcome;
-      EventQueue.invokeLater(() -> {
-        result[0] = checkedOutcome;
-        dialog.dispose();
-      });
+      EventQueue.invokeLater(dialog::dispose);
     }, "sh3drealtime-opening");
     check.setDaemon(true);
     check.start();
     // Modal: returns once the check, posted after it on the EDT, disposes it.
     dialog.setVisible(true);
-    if (result[0] instanceof Exception) {
-      dialogs.showMessage(window(), dialogs.text("contentsUnreadable", ((Exception) result[0]).getLocalizedMessage()));
+    try {
+      return result.join();
+    } catch (CompletionException e) {
+      dialogs.showMessage(window(), dialogs.text("contentsUnreadable", e.getCause().getLocalizedMessage()));
       return null;
     }
-    @SuppressWarnings("unchecked")
-    List<RefusedContent> refused = (List<RefusedContent>) result[0];
-    return refused;
   }
 
   /**
