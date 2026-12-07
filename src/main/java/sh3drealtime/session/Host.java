@@ -41,6 +41,7 @@ public final class Host {
   private final ServerSocket server;
   private final Ticker ticker;
   private final List<Participant> guests = new ArrayList<>();
+  private final Inbox<Received> inbox;
   private long seq;
   private int lastParticipantId = HOST_ID;
   private boolean closed;
@@ -50,6 +51,7 @@ public final class Host {
     this.edt = edt;
     this.listener = listener;
     this.server = server;
+    this.inbox = new Inbox<>(edt, this::receive);
     synced.trackHome();
     ticker = new Ticker(edt, Protocol.FLUSH_MS, this::flush);
     Thread acceptor = new Thread(this::accept, "sh3drealtime-accept");
@@ -102,7 +104,7 @@ public final class Host {
         guest.connection.start(new Connection.Handler() {
           @Override
           public void onFrame(byte[] frame) {
-            edt.execute(() -> receive(guest, frame));
+            inbox.add(new Received(guest, frame));
           }
 
           @Override
@@ -116,40 +118,75 @@ public final class Host {
     }
   }
 
-  private void receive(Participant guest, byte[] frame) {
+  /** Handles every frame waiting, in arrival order; consecutive batches apply as one run. */
+  private void receive(List<Received> frames) {
     if (closed) {
       return;
     }
-    try {
-      DataInputStream in = Protocol.read(frame);
-      int tag = in.readUnsignedByte();
-      if (guest.id == HOST_ID) {
-        if (tag != HELLO || !Protocol.ID.equals(in.readUTF())) {
-          throw new IOException("Expected HELLO");
+    List<Received> run = new ArrayList<>();
+    for (Received received : frames) {
+      Participant guest = received.guest;
+      try {
+        DataInputStream in = Protocol.read(received.frame);
+        int tag = in.readUnsignedByte();
+        if (guest.id == HOST_ID) {
+          if (tag != HELLO || !Protocol.ID.equals(in.readUTF())) {
+            throw new IOException("Expected HELLO");
+          }
+          guest.name = in.readUTF();
+          apply(run);
+          welcome(guest);
+        } else if (tag == OPS) {
+          received.opId = in.readLong();
+          received.ops = Codec.readOps(in);
+          run.add(received);
+        } else {
+          throw new IOException("Unexpected message " + tag);
         }
-        guest.name = in.readUTF();
-        welcome(guest);
-      } else if (tag == OPS) {
-        long opId = in.readLong();
-        List<Op> ops = Codec.readOps(in);
-        flush();
-        List<Op> refusals = new ArrayList<>();
-        List<Op> applied = synced.apply(ops, refusals);
-        if (!refusals.isEmpty()) {
-          guest.connection.send(Protocol.frame(REFUSAL, out -> {
-            out.writeLong(opId);
-            Codec.writeOps(out, refusals);
-          }));
-        }
-        broadcast(guest.id, opId, applied);
-        if (!applied.isEmpty()) {
-          listener.remoteApplied();
-        }
-      } else {
-        throw new IOException("Unexpected message " + tag);
+      } catch (IOException | RuntimeException e) {
+        guest.connection.close();
       }
-    } catch (IOException | RuntimeException e) {
-      guest.connection.close();
+    }
+    apply(run);
+  }
+
+  /** Gives each batch of the run its own seq, with its refusals sent to its sender first. */
+  private void apply(List<Received> run) {
+    if (run.isEmpty()) {
+      return;
+    }
+    flush();
+    List<List<Op>> batches = new ArrayList<>();
+    for (Received received : run) {
+      batches.add(received.ops);
+    }
+    List<List<Op>> refusals = new ArrayList<>();
+    List<List<Op>> applied;
+    try {
+      applied = synced.apply(batches, refusals);
+    } catch (RuntimeException e) {
+      for (Received received : run) {
+        received.guest.connection.close();
+      }
+      run.clear();
+      return;
+    }
+    boolean changed = false;
+    for (int i = 0; i < run.size(); i++) {
+      Received received = run.get(i);
+      List<Op> refused = refusals.get(i);
+      if (!refused.isEmpty()) {
+        received.guest.connection.send(Protocol.frame(REFUSAL, out -> {
+          out.writeLong(received.opId);
+          Codec.writeOps(out, refused);
+        }));
+      }
+      broadcast(received.guest.id, received.opId, applied.get(i));
+      changed |= !applied.get(i).isEmpty();
+    }
+    run.clear();
+    if (changed) {
+      listener.remoteApplied();
     }
   }
 
@@ -186,6 +223,18 @@ public final class Host {
     });
     for (Participant guest : guests) {
       guest.connection.send(frame);
+    }
+  }
+
+  private static final class Received {
+    final Participant guest;
+    final byte[] frame;
+    long opId;
+    List<Op> ops;
+
+    Received(Participant guest, byte[] frame) {
+      this.guest = guest;
+      this.frame = frame;
     }
   }
 
