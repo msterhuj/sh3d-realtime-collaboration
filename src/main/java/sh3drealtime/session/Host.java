@@ -61,6 +61,8 @@ public final class Host {
   /** Handshakes in progress beyond which new connections are closed at once. */
   private static final int MAX_HANDSHAKES = 8;
   private static final long WRONG_PASSWORD_DELAY_MS = 1_000;
+  /** How long closing waits for the BYE to every guest to be flushed: the JVM may exit right after. */
+  private static final long BYE_FLUSH_MS = 2_000;
   private static final SecureRandom RANDOM = new SecureRandom();
 
   /** The host's participant id. */
@@ -181,7 +183,7 @@ public final class Host {
     }
   }
 
-  /** Says BYE to every guest. Call on the EDT. */
+  /** Says BYE to every guest, and waits up to {@value #BYE_FLUSH_MS} ms for it to leave. Call on the EDT. */
   public void close() {
     closed = true;
     ticker.stop();
@@ -191,8 +193,17 @@ public final class Host {
     } catch (IOException ignored) {
       // Already closed.
     }
-    for (GuestLink guest : connected) {
+    List<GuestLink> links = new ArrayList<>(connected);
+    for (GuestLink guest : links) {
       guest.connection.bye(Bye.LEFT);
+    }
+    long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(BYE_FLUSH_MS);
+    try {
+      for (GuestLink guest : links) {
+        guest.connection.awaitClosed(deadline - System.nanoTime());
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
     }
     synced.close();
   }
@@ -211,6 +222,10 @@ public final class Host {
 
   long seq() {
     return seq;
+  }
+
+  int openLinks() {
+    return connected.size();
   }
 
   /** Guests still sent batches: not those being cut. */

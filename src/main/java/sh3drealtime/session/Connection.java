@@ -12,6 +12,7 @@ import java.net.Socket;
 import java.util.Queue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
@@ -64,6 +65,7 @@ final class Connection {
   /** Bytes queued and not yet taken by the writer. */
   private final AtomicLong queued = new AtomicLong();
   private final AtomicBoolean closed = new AtomicBoolean();
+  private final CountDownLatch closedLatch = new CountDownLatch(1);
   private volatile int maxFrame;
   private volatile long lastSent;
   private volatile long lastReceived;
@@ -151,6 +153,11 @@ final class Connection {
     return last != null || closed.get();
   }
 
+  /** Waits until the link is closed, a BYE being flushed first, for {@code nanos} at most; false if still open. */
+  boolean awaitClosed(long nanos) throws InterruptedException {
+    return closedLatch.await(nanos, TimeUnit.NANOSECONDS);
+  }
+
   /** Closes at once, without BYE. */
   void close() {
     close(Bye.LOST);
@@ -166,6 +173,7 @@ final class Connection {
       writer.interrupt();
       health.cancel(false);
       handler.onClosed(endReason != null ? endReason : reason);
+      closedLatch.countDown();
     }
   }
 

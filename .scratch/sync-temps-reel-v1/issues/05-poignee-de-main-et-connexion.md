@@ -21,5 +21,5 @@
 - URL des releases (`Dialogs.RELEASES`) supposée : `https://github.com/msterhuj/sweet-home-3d-realtime/releases` ; le dépôt n'a pas de remote. À confirmer.
 - Le nom affiché de l'hôte n'est pas transmis : le `WELCOME` de la spec ne le porte pas, et la liste des participants (tickets 20, 21) demandera un message pour tous les noms.
 - `LENT` ne coupe qu'un invité dont le réseau ne suit pas (l'hôte écrit plus vite que la connexion n'emporte) ; un invité dont l'EDT est lente ne remplit jamais la file de l'hôte (voir ticket 11).
-- Le `BYE` de l'hôte qui ferme est écrit par des fils démons : à la sortie de Sweet Home 3D, il peut ne pas partir (ticket 18/20 pour la fin propre).
+- Le `BYE` de l'hôte qui ferme est écrit par des fils démons : `Host.close()` attend jusqu'à 2 s qu'il soit parti vers chaque invité, pour qu'il parte même si Sweet Home 3D quitte juste après.
 - Vérifications de l'interface à faire à la main : `docs/checklist-manuelle.md`, section « Dialogues ».
