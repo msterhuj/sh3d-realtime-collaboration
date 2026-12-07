@@ -1,7 +1,7 @@
 # Signalements pendant l'édition
 
 Type: grilling
-Status: open
+Status: claimed
 Blocked by: 17
 
 ## Question
