@@ -1,7 +1,5 @@
 # Manual UI checklist
 
-English | [Français](checklist-manuelle.md)
-
 Automated tests only launch the Sweet Home 3D interface for action rewiring, without 3D or keyboard. This checklist covers it, to go through before each release. Every ticket that touches the interface adds its checks here, in the relevant section.
 
 ## Passes
