@@ -169,57 +169,108 @@ public final class SyncedHome {
   }
 
   /**
-   * Applies remote operations outside any undoable edit: creations, then groups, then deletions. What pending
-   * local writes contradict is skipped; a deletion always applies unless a local creation of the object is pending.
-   * The authoritative state of each operation that cannot apply goes to {@code refusals}: the object for an id
+   * Applies remote batches, in seq order, with the outcome of applying them one by one but writing each (object,
+   * group) pair once, with its last value. Consecutive batches merge into runs; a batch starts a new run when it
+   * creates an object the run already names, or names an object the run deletes.
+   *
+   * <p>A run applies outside any undoable edit: creations, then groups, then deletions. What pending local writes
+   * contradict is skipped; a deletion always applies unless a local creation of the object is pending. The
+   * authoritative state of each operation that cannot apply goes to its batch's refusals: the object for an id
    * already in use or of another kind, its absence for an unknown id. Local changes must be collected first.
    *
-   * @return the operations applied or without effect, refusals excluded
+   * @param refusals receives one list per batch
+   * @return per batch, the operations applied or without effect, refusals and values overwritten by a later batch
+   *     excluded
    */
-  public List<Op> apply(List<Op> ops, List<Op> refusals) {
+  public List<List<Op>> apply(List<List<Op>> batches, List<List<Op>> refusals) {
     checkCollected();
-    List<Op> applied = new ArrayList<>();
+    List<List<Op>> applied = new ArrayList<>();
+    for (int b = 0; b < batches.size(); b++) {
+      applied.add(new ArrayList<>());
+      refusals.add(new ArrayList<>());
+    }
+    int start = 0;
+    Set<String> named = new HashSet<>();
+    Set<String> deleted = new HashSet<>();
+    for (int b = 0; b < batches.size(); b++) {
+      for (Op op : batches.get(b)) {
+        if (deleted.contains(op.id) || op instanceof Creation && named.contains(op.id)) {
+          applyRun(batches.subList(start, b), applied.subList(start, b), refusals.subList(start, b));
+          start = b;
+          named.clear();
+          deleted.clear();
+          break;
+        }
+      }
+      for (Op op : batches.get(b)) {
+        named.add(op.id);
+        if (op instanceof Deletion) {
+          deleted.add(op.id);
+        }
+      }
+    }
+    int end = batches.size();
+    applyRun(batches.subList(start, end), applied.subList(start, end), refusals.subList(start, end));
+    return applied;
+  }
+
+  private void applyRun(List<List<Op>> batches, List<List<Op>> applied, List<List<Op>> refusals) {
     applying = true;
     try {
-      for (Op op : ops) {
-        if (op instanceof Creation) {
-          Entry entry = entries.get(op.id);
-          if (entry != null) {
-            refusals.add(state(entry));
-          } else if (!pendingExistence.containsKey(op.id)) {
-            create((Creation) op);
-            applied.add(op);
+      for (int b = 0; b < batches.size(); b++) {
+        for (Op op : batches.get(b)) {
+          if (op instanceof Creation) {
+            Entry entry = entries.get(op.id);
+            if (entry != null) {
+              refusals.get(b).add(state(entry));
+            } else if (!pendingExistence.containsKey(op.id)) {
+              create((Creation) op);
+              applied.get(b).add(op);
+            }
           }
         }
       }
-      for (Op op : ops) {
-        if (op instanceof Update) {
-          Update update = (Update) op;
-          Entry entry = entries.get(update.id);
-          if (entry == null) {
-            if (!pendingExistence.containsKey(update.id)) {
-              refusals.add(new Deletion(update.id));
+      Map<List<Object>, Update> lastWrites = new HashMap<>();
+      for (int b = 0; b < batches.size(); b++) {
+        for (Op op : batches.get(b)) {
+          if (op instanceof Update) {
+            Update update = (Update) op;
+            Entry entry = entries.get(update.id);
+            if (entry == null) {
+              if (!pendingExistence.containsKey(update.id)) {
+                refusals.get(b).add(new Deletion(update.id));
+              }
+            } else if (entry.kind != update.kind) {
+              refusals.get(b).add(state(entry));
+            } else {
+              lastWrites.put(pair(update), update);
             }
-          } else if (entry.kind != update.kind) {
-            refusals.add(state(entry));
-          } else {
+          }
+        }
+      }
+      for (int b = 0; b < batches.size(); b++) {
+        for (Op op : batches.get(b)) {
+          if (op instanceof Update && lastWrites.get(pair((Update) op)) == op) {
+            Update update = (Update) op;
+            Entry entry = entries.get(update.id);
             if (entry.pending[update.group] == 0) {
               entry.kind.groups.get(update.group).write(entry.object, update.values);
             }
-            applied.add(op);
+            applied.get(b).add(op);
           }
         }
       }
-      for (Op op : ops) {
-        if (op instanceof Deletion && !pendingExistence.containsKey(op.id)) {
-          delete(op.id);
-          applied.add(op);
+      for (int b = 0; b < batches.size(); b++) {
+        for (Op op : batches.get(b)) {
+          if (op instanceof Deletion && !pendingExistence.containsKey(op.id)) {
+            delete(op.id);
+            applied.get(b).add(op);
+          }
         }
       }
     } finally {
       finishApplying();
     }
-    return applied;
   }
 
   /**
@@ -325,6 +376,10 @@ public final class SyncedHome {
       }
     }
     touchedWhileApplying.clear();
+  }
+
+  private static List<Object> pair(Update update) {
+    return Arrays.asList(update.id, update.group);
   }
 
   private Creation state(Entry entry) {

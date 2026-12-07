@@ -15,6 +15,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.Executor;
 import sh3drealtime.sync.Codec;
@@ -56,10 +57,11 @@ public final class Guest {
     this.connection = connection;
     this.listener = listener;
     ticker = new Ticker(edt, Protocol.FLUSH_MS, this::flush);
+    Inbox<byte[]> inbox = new Inbox<>(edt, this::receive);
     connection.start(new Connection.Handler() {
       @Override
       public void onFrame(byte[] frame) {
-        edt.execute(() -> receive(frame));
+        inbox.add(frame);
       }
 
       @Override
@@ -117,51 +119,66 @@ public final class Guest {
     return synced.fingerprint();
   }
 
-  private void receive(byte[] frame) {
-    if (closed) {
-      return;
-    }
+  /**
+   * Handles every frame waiting, in order. Consecutive batches of others apply as one run, which ends at an
+   * acknowledgement of this guest's own write or at a refusal: remote values ordered after them must win.
+   */
+  private void receive(List<byte[]> frames) {
+    List<List<Op>> run = new ArrayList<>();
     try {
-      DataInputStream in = Protocol.read(frame);
-      int tag = in.readUnsignedByte();
-      if (tag == WELCOME && participantId == 0) {
-        participantId = in.readInt();
-      } else if (tag == STATE && participantId != 0 && !joined) {
-        long seq = in.readLong();
-        List<Op> state = Codec.readOps(in);
-        synced.apply(state, new ArrayList<>());
-        lastSeq = seq;
-        joined = true;
-        if (!state.isEmpty()) {
-          listener.remoteApplied();
+      for (byte[] frame : frames) {
+        if (closed) {
+          return;
         }
-        listener.joined();
-      } else if (tag == BATCH && joined) {
-        long seq = in.readLong();
-        int origin = in.readInt();
-        long opId = in.readLong();
-        List<Op> ops = Codec.readOps(in);
-        lastSeq = seq;
-        if (origin == participantId) {
-          synced.acknowledge(opId);
-        } else {
-          flush();
-          synced.apply(ops, new ArrayList<>());
-          if (!ops.isEmpty()) {
+        DataInputStream in = Protocol.read(frame);
+        int tag = in.readUnsignedByte();
+        if (tag == WELCOME && participantId == 0) {
+          participantId = in.readInt();
+        } else if (tag == STATE && participantId != 0 && !joined) {
+          long seq = in.readLong();
+          List<Op> state = Codec.readOps(in);
+          synced.apply(Collections.singletonList(state), new ArrayList<>());
+          lastSeq = seq;
+          joined = true;
+          if (!state.isEmpty()) {
             listener.remoteApplied();
           }
+          listener.joined();
+        } else if (tag == BATCH && joined) {
+          long seq = in.readLong();
+          int origin = in.readInt();
+          long opId = in.readLong();
+          List<Op> ops = Codec.readOps(in);
+          lastSeq = seq;
+          if (origin == participantId) {
+            apply(run);
+            synced.acknowledge(opId);
+          } else if (!ops.isEmpty()) {
+            run.add(ops);
+          }
+        } else if (tag == REFUSAL && joined) {
+          long opId = in.readLong();
+          List<Op> refusals = Codec.readOps(in);
+          apply(run);
+          flush();
+          synced.align(refusals, opId);
+          listener.remoteApplied();
+        } else {
+          throw new IOException("Unexpected message " + tag);
         }
-      } else if (tag == REFUSAL && joined) {
-        long opId = in.readLong();
-        List<Op> refusals = Codec.readOps(in);
-        flush();
-        synced.align(refusals, opId);
-        listener.remoteApplied();
-      } else {
-        throw new IOException("Unexpected message " + tag);
       }
+      apply(run);
     } catch (IOException | RuntimeException e) {
       connection.close();
+    }
+  }
+
+  private void apply(List<List<Op>> run) {
+    if (!run.isEmpty()) {
+      flush();
+      synced.apply(run, new ArrayList<>());
+      run.clear();
+      listener.remoteApplied();
     }
   }
 
