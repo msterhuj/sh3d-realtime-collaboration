@@ -66,7 +66,17 @@ final class SessionHarness implements AutoCloseable {
     guest.guestSession = guest.call(home -> {
       try {
         return Guest.join(home, guest.preferences, guest.executor, InetAddress.getLoopbackAddress(),
-            hostSession.port(), guest.name);
+            hostSession.port(), guest.name, new Guest.Listener() {
+              @Override
+              public void joined() {
+                guest.events.add("joined");
+              }
+
+              @Override
+              public void closed() {
+                guest.events.add("closed");
+              }
+            });
       } catch (IOException e) {
         throw new UncheckedIOException(e);
       }
@@ -130,6 +140,13 @@ final class SessionHarness implements AutoCloseable {
     return fingerprints;
   }
 
+  void closeHost() throws Exception {
+    host.call(home -> {
+      hostSession.close();
+      return null;
+    });
+  }
+
   @Override
   public void close() throws Exception {
     for (Participant guest : guests) {
@@ -151,6 +168,8 @@ final class SessionHarness implements AutoCloseable {
     final Home home = new Home();
     final UserPreferences preferences;
     final ExecutorService executor;
+    /** Arrival and loss notifications of a guest, in order; touched on its executor only. */
+    final List<String> events = new ArrayList<>();
     private Guest guestSession;
 
     private Participant(String name) {

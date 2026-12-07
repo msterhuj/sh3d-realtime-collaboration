@@ -1,0 +1,293 @@
+package sh3drealtime;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
+
+import com.eteks.sweethome3d.HomeFrameController;
+import com.eteks.sweethome3d.io.DefaultUserPreferences;
+import com.eteks.sweethome3d.model.CollectionEvent;
+import com.eteks.sweethome3d.model.Home;
+import com.eteks.sweethome3d.model.HomeApplication;
+import com.eteks.sweethome3d.model.HomePieceOfFurniture;
+import com.eteks.sweethome3d.model.HomeRecorder;
+import com.eteks.sweethome3d.model.UserPreferences;
+import com.eteks.sweethome3d.plugin.HomePluginController;
+import com.eteks.sweethome3d.plugin.Plugin;
+import com.eteks.sweethome3d.plugin.PluginManager;
+import com.eteks.sweethome3d.swing.FileContentManager;
+import com.eteks.sweethome3d.swing.SwingViewFactory;
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.GraphicsEnvironment;
+import java.awt.Window;
+import java.io.File;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.AbstractButton;
+import javax.swing.Action;
+import javax.swing.JDialog;
+import javax.swing.JFrame;
+import javax.swing.JMenu;
+import javax.swing.JMenuBar;
+import javax.swing.JMenuItem;
+import javax.swing.JOptionPane;
+import javax.swing.SwingUtilities;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+/** Sessions between real Sweet Home 3D windows of one application, with the built plug-in; needs a display. */
+class SessionWindowsTest {
+  private static final List<String> SESSION_ITEMS = Arrays.asList("Open to network…", "Join…", "Leave session");
+
+  private final UserPreferences preferences = new DefaultUserPreferences();
+  private final HomeApplication application = new HomeApplication() {
+    @Override
+    public HomeRecorder getHomeRecorder() {
+      return null;
+    }
+
+    @Override
+    public UserPreferences getUserPreferences() {
+      return preferences;
+    }
+  };
+  private final Map<Home, HomeFrameController> frames = new HashMap<>();
+
+  @BeforeAll
+  static void needsADisplayAndNoJava3D() {
+    assumeFalse(GraphicsEnvironment.isHeadless(), "needs a display");
+    System.setProperty("com.eteks.sweethome3d.no3D", "true");
+  }
+
+  @BeforeEach
+  void openAWindowForEachHomeAdded() throws Exception {
+    preferences.setLanguage("en");
+    PluginManager plugins = new PluginManager(new URL[] {new File(System.getProperty("sh3drealtime.sh3p")).toURI().toURL()});
+    application.addHomesListener(event -> {
+      if (event.getType() == CollectionEvent.Type.ADD) {
+        HomeFrameController frame = new HomeFrameController(event.getItem(), application, new SwingViewFactory(),
+            new FileContentManager(preferences), plugins);
+        frame.displayView();
+        frames.put(event.getItem(), frame);
+      }
+    });
+  }
+
+  @AfterEach
+  void closeEverything() throws Exception {
+    onEdt(() -> {
+      for (Home home : new ArrayList<>(application.getHomes())) {
+        application.deleteHome(home);
+      }
+      for (Window window : Window.getWindows()) {
+        window.dispose();
+      }
+      return null;
+    });
+  }
+
+  @Test
+  void theSessionMenuComesJustBeforeHelpAndNothingIsInTheToolBar() throws Exception {
+    Home home = open(new Home());
+
+    List<String> menus = onEdt(() -> {
+      List<String> names = new ArrayList<>();
+      JMenuBar bar = frame(home).getJMenuBar();
+      for (int i = 0; i < bar.getMenuCount(); i++) {
+        names.add(bar.getMenu(i).getText());
+      }
+      return names;
+    });
+    assertEquals(menus.indexOf("Help") - 1, menus.indexOf("Session"), menus.toString());
+    assertEquals(SESSION_ITEMS, onEdt(() -> itemNames(home)));
+    assertFalse(onEdt(() -> sessionItem(home, 2).isEnabled()), "Leave session outside a session");
+    assertEquals(0, onEdt(() -> sessionButtonsOutsideMenus(frame(home).getContentPane())));
+  }
+
+  @Test
+  void aGuestJoinsInANewWindowAndFollowsTheHostsMoves() throws Exception {
+    Home hostHome = new Home();
+    HomePieceOfFurniture chair = new HomePieceOfFurniture(
+        preferences.getFurnitureCatalog().getCategories().get(0).getFurniture().get(0));
+    chair.setX(120);
+    hostHome.addPieceOfFurniture(chair);
+    open(hostHome);
+
+    int port = onEdt(() -> plugin(hostHome).openToNetwork(0));
+    onEdt(() -> {
+      plugin(hostHome).join(InetSocketAddress.createUnresolved("127.0.0.1", port), "Bob");
+      return null;
+    });
+    await(() -> application.getHomes().size() == 2 && piece(application.getHomes().get(1)) != null);
+    Home guestHome = onEdt(() -> application.getHomes().get(1));
+    assertEquals(120, onEdt(() -> piece(guestHome).getX()).floatValue());
+
+    onEdt(() -> {
+      chair.setX(321);
+      return null;
+    });
+    await(() -> piece(guestHome).getX() == 321);
+
+    assertEquals("Close to network", onEdt(() -> sessionItem(hostHome, 0).getText()));
+    assertFalse(onEdt(() -> sessionItem(guestHome, 0).isEnabled()), "Open to network in a guest window");
+    assertTrue(onEdt(() -> sessionItem(guestHome, 2).isEnabled()), "Leave session in a guest window");
+    assertTrue(onEdt(() -> sessionItem(hostHome, 1).isEnabled()), "Join in a host window");
+  }
+
+  @Test
+  void anArrivalCutBeforeTheStateClosesTheNewWindowWithAMessage() throws Exception {
+    Home home = open(new Home());
+    try (ServerSocket silentHost = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+      onEdt(() -> {
+        plugin(home).join(InetSocketAddress.createUnresolved("127.0.0.1", silentHost.getLocalPort()), "Bob");
+        return null;
+      });
+      try (Socket ignored = silentHost.accept()) {
+        await(() -> application.getHomes().size() == 2);
+      }
+    }
+
+    AtomicReference<String> message = new AtomicReference<>();
+    await(() -> application.getHomes().size() == 1 && message.compareAndSet(null, message()) && message.get() != null);
+    assertTrue(message.get().contains("lost"), message.get());
+  }
+
+  private Home open(Home home) throws Exception {
+    onEdt(() -> {
+      application.addHome(home);
+      return null;
+    });
+    onEdt(() -> null);
+    return home;
+  }
+
+  private JFrame frame(Home home) {
+    return (JFrame) SwingUtilities.getWindowAncestor((Component) frames.get(home).getHomeController().getView());
+  }
+
+  private RealtimePlugin plugin(Home home) {
+    for (Plugin plugin : ((HomePluginController) frames.get(home).getHomeController()).getPlugins()) {
+      if (plugin instanceof RealtimePlugin) {
+        return (RealtimePlugin) plugin;
+      }
+    }
+    throw new AssertionError("plug-in not loaded");
+  }
+
+  private JMenu sessionMenu(Home home) {
+    JMenuBar bar = frame(home).getJMenuBar();
+    for (int i = 0; i < bar.getMenuCount(); i++) {
+      if ("Session".equals(bar.getMenu(i).getText())) {
+        return bar.getMenu(i);
+      }
+    }
+    throw new AssertionError("no Session menu");
+  }
+
+  private List<String> itemNames(Home home) {
+    List<String> names = new ArrayList<>();
+    for (Component item : sessionMenu(home).getMenuComponents()) {
+      if (item instanceof JMenuItem) {
+        names.add(((JMenuItem) item).getText());
+      }
+    }
+    return names;
+  }
+
+  private JMenuItem sessionItem(Home home, int index) {
+    List<JMenuItem> items = new ArrayList<>();
+    for (Component item : sessionMenu(home).getMenuComponents()) {
+      if (item instanceof JMenuItem) {
+        items.add((JMenuItem) item);
+      }
+    }
+    return items.get(index);
+  }
+
+  private static int sessionButtonsOutsideMenus(Component component) {
+    int count = 0;
+    if (component instanceof AbstractButton && ((AbstractButton) component).getAction() != null
+        && SESSION_ITEMS.contains(((AbstractButton) component).getAction().getValue(Action.NAME))) {
+      count++;
+    }
+    if (component instanceof Container) {
+      for (Component child : ((Container) component).getComponents()) {
+        count += sessionButtonsOutsideMenus(child);
+      }
+    }
+    return count;
+  }
+
+  private static HomePieceOfFurniture piece(Home home) {
+    return home.getFurniture().isEmpty() ? null : home.getFurniture().get(0);
+  }
+
+  /** The message of a showing message dialog, closed once read; null if none. */
+  private String message() {
+    for (Window window : Window.getWindows()) {
+      if (window instanceof JDialog && window.isShowing()) {
+        JOptionPane pane = find(window, JOptionPane.class);
+        if (pane != null && pane.getMessage() instanceof String) {
+          window.dispose();
+          return (String) pane.getMessage();
+        }
+      }
+    }
+    return null;
+  }
+
+  private static <T> T find(Component component, Class<T> type) {
+    if (type.isInstance(component)) {
+      return type.cast(component);
+    }
+    if (component instanceof Container) {
+      for (Component child : ((Container) component).getComponents()) {
+        T found = find(child, type);
+        if (found != null) {
+          return found;
+        }
+      }
+    }
+    return null;
+  }
+
+  private static void await(Callable<Boolean> condition) throws Exception {
+    long deadline = System.currentTimeMillis() + 10_000;
+    while (!onEdt(condition)) {
+      if (System.currentTimeMillis() > deadline) {
+        throw new AssertionError("condition never met");
+      }
+      Thread.sleep(20);
+    }
+  }
+
+  private static <T> T onEdt(Callable<T> task) throws Exception {
+    AtomicReference<T> result = new AtomicReference<>();
+    AtomicReference<Exception> failure = new AtomicReference<>();
+    SwingUtilities.invokeAndWait(() -> {
+      try {
+        result.set(task.call());
+      } catch (Exception e) {
+        failure.set(e);
+      }
+    });
+    if (failure.get() != null) {
+      throw failure.get();
+    }
+    return result.get();
+  }
+}

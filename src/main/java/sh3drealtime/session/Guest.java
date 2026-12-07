@@ -12,6 +12,7 @@ import com.eteks.sweethome3d.model.UserPreferences;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.util.ArrayList;
 import java.util.List;
@@ -26,7 +27,19 @@ import sh3drealtime.sync.SyncedHome;
  * Everything but {@link #join} runs on the executor standing in for the EDT.
  */
 public final class Guest {
+  static final int CONNECT_TIMEOUT_MS = 10_000;
+
+  /** Called on the executor standing in for the EDT. */
+  public interface Listener {
+    /** The full state is applied: the session starts. */
+    void joined();
+
+    /** The link is lost, before or after {@link #joined}. Not called after {@link Guest#close}. */
+    void closed();
+  }
+
   private final SyncedHome synced;
+  private final Listener listener;
   private final Connection connection;
   private final Ticker ticker;
   private int participantId;
@@ -35,9 +48,11 @@ public final class Guest {
   private boolean joined;
   private boolean closed;
 
-  private Guest(Home home, UserPreferences preferences, Executor edt, Connection connection) {
+  private Guest(Home home, UserPreferences preferences, Executor edt, Connection connection, Listener listener) {
     this.synced = new SyncedHome(home, preferences);
     this.connection = connection;
+    this.listener = listener;
+    ticker = new Ticker(edt, Protocol.FLUSH_MS, this::flush);
     connection.start(new Connection.Handler() {
       @Override
       public void onFrame(byte[] frame) {
@@ -45,15 +60,33 @@ public final class Guest {
       }
 
       @Override
-      public void onClosed() {}
+      public void onClosed() {
+        edt.execute(() -> {
+          if (!closed) {
+            close();
+            listener.closed();
+          }
+        });
+      }
     });
-    ticker = new Ticker(edt, Protocol.FLUSH_MS, this::flush);
   }
 
-  /** Connects to a host and joins its shared home into {@code home}, a new empty home. Call from any thread. */
+  /**
+   * Connects to a host, giving up after {@value #CONNECT_TIMEOUT_MS} ms, and joins its shared home into
+   * {@code home}, a new empty home. Call from any thread: it blocks until connected.
+   */
   public static Guest join(Home home, UserPreferences preferences, Executor edt, InetAddress host, int port,
-      String displayName) throws IOException {
-    Guest guest = new Guest(home, preferences, edt, new Connection(new Socket(host, port), "sh3drealtime-host"));
+      String displayName, Listener listener) throws IOException {
+    Socket socket = new Socket();
+    Connection connection;
+    try {
+      socket.connect(new InetSocketAddress(host, port), CONNECT_TIMEOUT_MS);
+      connection = new Connection(socket, "sh3drealtime-host");
+    } catch (IOException e) {
+      socket.close();
+      throw e;
+    }
+    Guest guest = new Guest(home, preferences, edt, connection, listener);
     guest.connection.send(Protocol.frame(HELLO, out -> {
       out.writeUTF(Protocol.ID);
       out.writeUTF(displayName);
@@ -95,6 +128,7 @@ public final class Guest {
         synced.apply(Codec.readOps(in), new ArrayList<>());
         lastSeq = seq;
         joined = true;
+        listener.joined();
       } else if (tag == BATCH && joined) {
         long seq = in.readLong();
         int origin = in.readInt();

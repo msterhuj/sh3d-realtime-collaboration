@@ -35,11 +35,22 @@ Sweet Home 3D installé par l'installeur Windows 32 bits (Java 8 embarqué), hô
 
 ### Menu « Session »
 
-_À compléter._
+- [ ] Le menu « Session » est juste avant Aide, avec « Ouvrir au réseau… », « Rejoindre… », « Quitter la session » ; aucun bouton de session dans la barre d'outils.
+- [ ] Après l'ouverture, l'action devient « Fermer au réseau » ; la refermer rend « Ouvrir au réseau… », et un invité ne peut plus rejoindre.
+- [ ] Dans une fenêtre d'invité, « Ouvrir au réseau… » est grisé et « Quitter la session » actif ; quitter rend une fenêtre ordinaire.
+- [ ] Avec Sweet Home 3D en français, menu et dialogues sont en français ; dans une autre langue que le français, en anglais. Changer la langue dans les préférences renomme les actions.
 
 ### Dialogues
 
-_À compléter._
+- [ ] Ouvrir au réseau : nom prérempli (le dernier, sinon le nom du compte), port 7654 la première fois, puis le dernier port ouvert, y compris après redémarrage.
+- [ ] Ouvrir sur un port déjà pris (par exemple celui d'une autre fenêtre ouverte au réseau) : message dans le dialogue rouvert, valeurs conservées.
+- [ ] Le dialogue des adresses liste chaque IPv4 non locale en `IP:port` ; « Copier » met l'adresse dans le presse-papiers ; une adresse 100.64/10 porte « Tailscale » ; l'avertissement sur le pare-feu est visible.
+- [ ] Rejoindre : la liste propose les 5 dernières adresses, la plus récente en tête ; `127.0.0.1` sans port rejoint le port 7654 ; une adresse invalide rouvre le dialogue avec un message.
+- [ ] Rejoindre sa propre maison sur `127.0.0.1` depuis une autre fenêtre : une nouvelle fenêtre s'ouvre avec un dialogue de progression, puis reçoit les meubles ; un meuble déplacé dans une fenêtre bouge dans l'autre pendant le geste, dans les deux sens.
+- [ ] Même chose entre les deux instances de `runTwoInstances`.
+- [ ] Rejoindre une adresse sans hôte (port fermé) : la nouvelle fenêtre se ferme, le dialogue « Rejoindre » se rouvre prérempli avec l'adresse et quoi vérifier. Vers une adresse qui ne répond pas (par exemple `10.255.255.1`), l'abandon arrive au bout de 10 s.
+- [ ] « Annuler » pendant la progression ferme la nouvelle fenêtre avec un message ; la fenêtre d'origine est intacte.
+- [ ] Fermer la fenêtre de l'hôte pendant qu'un invité est connecté : l'invité garde une fenêtre ordinaire et un message l'avertit.
 
 ### Barre de session
 
