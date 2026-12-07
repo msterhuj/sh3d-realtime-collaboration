@@ -1,12 +1,14 @@
 package sh3drealtime.session;
 
 import com.eteks.sweethome3d.model.CatalogPieceOfFurniture;
+import com.eteks.sweethome3d.model.CatalogTexture;
 import com.eteks.sweethome3d.model.Content;
 import com.eteks.sweethome3d.model.FurnitureCatalog;
 import com.eteks.sweethome3d.model.FurnitureCategory;
 import com.eteks.sweethome3d.model.Home;
 import com.eteks.sweethome3d.model.HomePieceOfFurniture;
 import com.eteks.sweethome3d.model.Library;
+import com.eteks.sweethome3d.model.PatternsCatalog;
 import com.eteks.sweethome3d.model.TexturesCatalog;
 import com.eteks.sweethome3d.model.UserPreferences;
 import com.eteks.sweethome3d.tools.URLContent;
@@ -21,6 +23,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -464,9 +467,11 @@ final class SessionHarness implements AutoCloseable {
     TestPreferences(Path catalogFolder) {
       FurnitureCatalog catalog = new FurnitureCatalog();
       try {
-        catalog.add(new FurnitureCategory("Test"), new CatalogPieceOfFurniture(CHAIR, "Chair", null, null,
-            new URLContent(catalogFolder.resolve("chair.obj").toUri().toURL()), 40, 45, 90, 0, true, null, null, true,
-            null, null));
+        URLContent model = new URLContent(catalogFolder.resolve("chair.obj").toUri().toURL());
+        catalog.add(new FurnitureCategory("Test"), new CatalogPieceOfFurniture(CHAIR, "Chair", null, null, model, 40,
+            45, 90, 0, true, null, null, true, null, null));
+        setPatternsCatalog(new PatternsCatalog(Arrays.asList(new CatalogTexture("hatchUp", model, 10, 10),
+            new CatalogTexture("crossHatch", model, 10, 10))));
       } catch (IOException e) {
         throw new UncheckedIOException(e);
       }
