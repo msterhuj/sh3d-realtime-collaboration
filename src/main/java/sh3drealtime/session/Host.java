@@ -43,6 +43,7 @@ import sh3drealtime.content.ContentCheck;
 import sh3drealtime.sync.Codec;
 import sh3drealtime.sync.Op;
 import sh3drealtime.sync.SyncedHome;
+import sh3drealtime.sync.UndoOutcome;
 
 /**
  * The host's side of a session, without Swing: it orders every batch, its own and its guests', with a global
@@ -183,6 +184,18 @@ public final class Host {
       guest.connection.bye(Bye.LEFT);
     }
     synced.close();
+  }
+
+  /** Before an undo or redo: sends the local changes, so that {@link #undone} sees its effects alone. */
+  public void beforeUndo() {
+    flush();
+  }
+
+  /** After an undo or redo: keeps what this participant wrote last, sends it, and tells what was kept. */
+  public UndoOutcome undone() {
+    UndoOutcome outcome = synced.undone();
+    flush();
+    return outcome;
   }
 
   long seq() {
@@ -367,15 +380,17 @@ public final class Host {
     }
     flush();
     List<List<Op>> batches = new ArrayList<>();
+    List<Integer> authors = new ArrayList<>();
     for (Received received : run) {
       received.refused = contents.refusedOps(received.ops);
       received.ops.removeAll(received.refused);
       batches.add(received.ops);
+      authors.add(received.guest.id);
     }
     List<List<Op>> refusals = new ArrayList<>();
     List<List<Op>> applied;
     try {
-      applied = synced.apply(batches, refusals);
+      applied = synced.apply(batches, authors, refusals);
     } catch (RuntimeException e) {
       for (Received received : run) {
         received.guest.connection.close();

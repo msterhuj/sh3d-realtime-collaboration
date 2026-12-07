@@ -28,6 +28,7 @@ import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.ResourceBundle;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -47,6 +48,7 @@ import javax.swing.SpinnerNumberModel;
 import sh3drealtime.content.ContentCheck;
 import sh3drealtime.session.RefusedContent;
 import sh3drealtime.session.Version;
+import sh3drealtime.sync.UndoOutcome;
 
 /** The session dialogs, in the language of Sweet Home 3D: French, else English. */
 final class Dialogs {
@@ -216,6 +218,19 @@ final class Dialogs {
       key += ".duplicate";
     }
     return text(key, refusal.entry, measured, limit, refusal.reference);
+  }
+
+  /**
+   * The outcome of an undo or redo, {@code action} "undo" or "redo", naming what others wrote with the names of
+   * {@code participants}.
+   */
+  String describeUndo(String action, UndoOutcome outcome, Map<Integer, String> participants) {
+    List<String> kept = new ArrayList<>();
+    for (Map.Entry<Object, Integer> object : outcome.keptByOthers.entrySet()) {
+      String author = participants.get(object.getValue());
+      kept.add(text("keptBy", objectName(object.getKey()), author == null ? text("unknownAuthor") : author));
+    }
+    return text(action + "." + outcome.effect, String.join(", ", kept));
   }
 
   String objectName(Object object) {

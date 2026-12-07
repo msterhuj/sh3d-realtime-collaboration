@@ -35,6 +35,7 @@ import sh3drealtime.session.Host;
 import sh3drealtime.session.Opening;
 import sh3drealtime.session.RefusedContent;
 import sh3drealtime.session.Version;
+import sh3drealtime.sync.UndoOutcome;
 
 /**
  * One instance per window. A window holds at most one session: it hosts its home, or it joined a shared home at its
@@ -94,8 +95,18 @@ public class RealtimePlugin extends Plugin {
     EventQueue.invokeLater(() -> {
       ActionRewiring.install((JComponent) getHomeController().getView(), new ActionRewiring.Hook() {
         @Override
+        public void before(ActionType action) {
+          if (action == ActionType.UNDO || action == ActionType.REDO) {
+            beforeUndo();
+          }
+        }
+
+        @Override
         public void after(ActionType action) {
           modifiedFlag.after(action);
+          if (action == ActionType.UNDO || action == ActionType.REDO) {
+            undone(action);
+          }
         }
       });
       if (arrival != null) {
@@ -533,6 +544,31 @@ public class RealtimePlugin extends Plugin {
 
   private SessionLog.Entry log(SessionLog.Severity severity, String text) {
     return bar == null ? null : bar.window.log.add(severity, text);
+  }
+
+  private void beforeUndo() {
+    if (host != null) {
+      host.beforeUndo();
+    } else if (guest != null && joined) {
+      guest.beforeUndo();
+    }
+  }
+
+  /** Filters what an undo or redo did by last writer, and logs what it kept. */
+  private void undone(ActionType action) {
+    UndoOutcome outcome;
+    Map<Integer, String> participants;
+    if (host != null) {
+      outcome = host.undone();
+      participants = host.participants();
+    } else if (guest != null && joined) {
+      outcome = guest.undone();
+      participants = guest.participants();
+    } else {
+      return;
+    }
+    log(outcome.effect == UndoOutcome.Effect.NONE ? SessionLog.Severity.WARNING : SessionLog.Severity.INFO,
+        dialogs.describeUndo(action == ActionType.UNDO ? "undo" : "redo", outcome, participants));
   }
 
   /** An arrival or a departure of another participant. */
