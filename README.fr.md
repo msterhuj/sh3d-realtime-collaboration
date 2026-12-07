@@ -2,6 +2,8 @@
 
 [English](README.md) | Français
 
+[![CI](https://github.com/msterhuj/sh3d-realtime-collaboration/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/msterhuj/sh3d-realtime-collaboration/actions/workflows/ci.yml?query=branch%3Amain) [![Sweet Home 3D compatibility](https://github.com/msterhuj/sh3d-realtime-collaboration/actions/workflows/compat.yml/badge.svg?branch=main)](https://github.com/msterhuj/sh3d-realtime-collaboration/actions/workflows/compat.yml?query=branch%3Amain)
+
 Plugin Sweet Home 3D pour éditer à plusieurs, en même temps, le même plan, chacun depuis son propre Sweet Home 3D. Un meuble qu'un participant glisse bouge chez les autres pendant le geste.
 
 Pas de serveur à installer : le participant qui possède le `.sh3d` (l'**hôte**) ouvre sa maison au réseau, les autres (les **invités**) la rejoignent.
@@ -13,10 +15,12 @@ Pas de serveur à installer : le participant qui possède le `.sh3d` (l'**hôte*
 
 ## Versions de Sweet Home 3D
 
-| Version | Tests automatisés | [Checklist manuelle](docs/manual-checklist.md) (en anglais) |
-|---|---|---|
-| 7.5 | oui | pas encore passée |
-| 7.6.1 | oui | pas encore passée |
+Tests automatisés sur chaque version listée : [![Sweet Home 3D compatibility](https://github.com/msterhuj/sh3d-realtime-collaboration/actions/workflows/compat.yml/badge.svg?branch=main)](https://github.com/msterhuj/sh3d-realtime-collaboration/actions/workflows/compat.yml?query=branch%3Amain)
+
+| Version | [Checklist manuelle](docs/manual-checklist.md) (en anglais) |
+|---|---|
+| 7.5 | pas encore passée |
+| 7.6.1 | pas encore passée |
 
 Le workflow [Sweet Home 3D compatibility](.github/workflows/compat.yml) installe sous macOS chaque version listée dans [`sh3d-versions.txt`](sh3d-versions.txt) et y lance tous les tests, à chaque pull request et chaque semaine.
 
