@@ -23,7 +23,7 @@ Every participant installs the same version. The plug-in never updates itself, a
 1. Open the home, saved or not, then **Session > Open to network…**.
 2. Enter your display name, the port (7654 by default) and, if you want, a password. The password is never remembered.
 3. The plug-in checks the home's models, textures and images. If guests would refuse any of them, opening is refused with the list of the objects at fault.
-4. A dialog lists the `IP:port` addresses to give to guests, with a "Copy" button. The Tailscale address is labelled.
+4. A dialog lists the `IP:port` addresses to give to guests, with a "Copy" button.
 
 Only the host saves the `.sh3d`, with Ctrl+S as usual. **Session > Close to network** ends the session for everyone; so does closing the window or quitting Sweet Home 3D.
 
@@ -42,17 +42,17 @@ During the session, the guest keeps a local copy of the home in `Documents/Sweet
 - Ctrl+Z only undoes your own changes.
 - The bar at the bottom of the window shows your role and the connection state. The "Session" button opens the list of participants and the session log, also kept in `Documents/Sweet Home 3D Realtime/Journaux`.
 
-## Remote work: Tailscale
+## Network
 
-The plug-in does not handle the Internet: the guest must be able to reach the host's address directly, as on the same local network. To work remotely, participants go through a mesh VPN such as [Tailscale](https://tailscale.com): everyone installs it and joins the same Tailscale network, then the guest enters the host's Tailscale address (`100.x.y.z:port`), labelled in the addresses dialog.
+The guest must be able to reach the host's address directly: on the same local network or, to work remotely, through a VPN of the participants' choice.
 
-The plug-in does not encrypt traffic: on a local network, someone listening to the traffic sees the home. Tailscale encrypts the connection.
+The plug-in does not encrypt traffic: someone listening to it sees the home.
 
 ## Firewall
 
 When opening to the network, the host's system firewall may ask whether Sweet Home 3D (or Java) may accept incoming connections: allow it, or guests can't connect.
 
-If a guest can't connect, check that both computers are on the same network (or on Tailscale), that the host's firewall allows Sweet Home 3D, and that the port is right.
+If a guest can't connect, check that both computers are on the same network (or VPN), that the host's firewall allows Sweet Home 3D, and that the port is right.
 
 ## Giving Sweet Home 3D more memory
 
@@ -78,7 +78,7 @@ Don't go beyond the computer's physical memory. These settings come from the [Sw
 
 Yes. I created it for a personal need: working with others on the same Sweet Home 3D plan.
 
-- **From me**: the idea, the architecture and the design choices (the host is the source of truth, last write wins per property group, Ctrl+Z only undoes your own actions, received contents are checked…). They are recorded in the [spec](.scratch/sync-temps-reel/spec.md), the [architecture decisions](docs/adr/) and the [glossary](GLOSSARY.md), in French.
+- **From me**: the idea, the architecture and the design choices (the host is the source of truth, last write wins per property group, Ctrl+Z only undoes your own actions, received contents are checked…). They are recorded in the [spec](.scratch/sync-temps-reel/spec.md), the [architecture decisions](docs/adr/) and the [glossary](GLOSSARY.md).
 - **From AI**: the implementation, that is the code and the tests, written by Claude (Anthropic) with Claude Code, from this spec and its [tickets](.scratch/sync-temps-reel-v1/issues/).
 
 I review the code and take responsibility for it.

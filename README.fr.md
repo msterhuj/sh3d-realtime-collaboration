@@ -23,7 +23,7 @@ Chaque participant installe la même version. Le plugin ne se met jamais à jour
 1. Ouvrir la maison, enregistrée ou non, puis **Session > Ouvrir au réseau…**.
 2. Saisir son nom affiché, le port (7654 par défaut) et, si on le souhaite, un mot de passe. Le mot de passe n'est jamais mémorisé.
 3. Le plugin contrôle les modèles, textures et images de la maison. Si l'un d'eux serait refusé par les invités, l'ouverture est refusée avec la liste des objets en cause.
-4. Un dialogue liste les adresses `IP:port` à communiquer aux invités, avec un bouton « Copier ». L'adresse Tailscale est étiquetée.
+4. Un dialogue liste les adresses `IP:port` à communiquer aux invités, avec un bouton « Copier ».
 
 Seul l'hôte enregistre le `.sh3d`, avec Ctrl+S comme d'habitude. **Session > Fermer au réseau** termine la session pour tous ; fermer la fenêtre ou quitter Sweet Home 3D aussi.
 
@@ -42,17 +42,17 @@ Pendant la session, l'invité garde une copie locale de la maison dans `Document
 - Ctrl+Z n'annule que ses propres modifications.
 - La barre en bas de la fenêtre montre son rôle et l'état de la connexion. Le bouton « Session » ouvre la liste des participants et le journal de session, aussi conservé dans `Documents/Sweet Home 3D Realtime/Journaux`.
 
-## Travail à distance : Tailscale
+## Réseau
 
-Le plugin ne gère pas Internet : l'invité doit pouvoir joindre directement l'adresse de l'hôte, comme sur un même réseau local. Pour travailler à distance, les participants passent par un VPN maillé comme [Tailscale](https://tailscale.com) : chacun l'installe et rejoint le même réseau Tailscale, puis l'invité saisit l'adresse Tailscale de l'hôte (`100.x.y.z:port`), étiquetée dans le dialogue des adresses.
+L'invité doit pouvoir joindre directement l'adresse de l'hôte : sur un même réseau local ou, pour travailler à distance, par un VPN au choix des participants.
 
-Le plugin ne chiffre pas le trafic : sur un réseau local, une personne qui écoute le trafic voit la maison. Tailscale chiffre la connexion.
+Le plugin ne chiffre pas le trafic : une personne qui l'écoute voit la maison.
 
 ## Pare-feu
 
 À l'ouverture au réseau, le pare-feu du système de l'hôte peut demander d'autoriser Sweet Home 3D (ou Java) à accepter les connexions entrantes : il faut accepter, sinon les invités ne peuvent pas se connecter.
 
-Si un invité n'arrive pas à se connecter, vérifier que les deux machines sont sur le même réseau (ou sur Tailscale), que le pare-feu de l'hôte autorise Sweet Home 3D et que le port est le bon.
+Si un invité n'arrive pas à se connecter, vérifier que les deux machines sont sur le même réseau (ou VPN), que le pare-feu de l'hôte autorise Sweet Home 3D et que le port est le bon.
 
 ## Donner plus de mémoire à Sweet Home 3D
 
@@ -70,7 +70,7 @@ Ne pas dépasser la mémoire physique de la machine. Ces réglages viennent de l
 - `./gradlew test -Psh3dJars=<dossier> --tests sh3drealtime.ActionRewiringTest` rejoue le test d'intégration contre les jars d'un Sweet Home 3D installé, par exemple la 7.6.1 (`Contents/app` de l'application sous macOS), dont aucun jar n'est publié.
 - `./gradlew runTwoInstances` lance deux Sweet Home 3D isolés avec le plugin ; `-Psh3d=<exécutable>` pour un Sweet Home 3D installé.
 - Publier une release : pousser un tag `v<version>`, où `<version>` est celle de `src/main/resources/ApplicationPlugin.properties`.
-- [Checklist manuelle de l'interface](docs/checklist-manuelle.md), à passer avant une release.
+- [Checklist manuelle de l'interface](docs/manual-checklist.md) (en anglais), à passer avant une release.
 
 ## FAQ
 
