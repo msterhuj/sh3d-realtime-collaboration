@@ -68,7 +68,7 @@ Contenu fautif à importer : un fichier `.obj` qui commence par `<!DOCTYPE x>` (
 - [ ] Une maison avec des meubles du catalogue par défaut seulement s'ouvre sans refus ; avec un gros modèle importé (plusieurs dizaines de Mio), la progression avance pendant le contrôle et la fenêtre reste redessinée.
 - [ ] En session, importer le meuble fautif, chez l'hôte puis chez un invité : le meuble disparaît aussitôt, un dialogue « Contenu refusé » nomme le meuble et le motif ; l'autre participant ne voit rien. « Annuler » ensuite ne fait rien d'anormal. Le journal de session porte un avertissement par objet retiré.
 - [ ] Importer deux meubles fautifs d'un coup (copier-coller) : un seul dialogue les liste.
-- [ ] Texte du refus `TAILLE` (un modèle de plus de 64 Mio) : la taille mesurée et la limite en Mio ; avec Sweet Home 3D en anglais, en anglais.
+- [ ] Texte du refus `SIZE` (un modèle de plus de 64 Mio) : la taille mesurée et la limite en Mio ; avec Sweet Home 3D en anglais, en anglais.
 - [ ] Le dialogue d'un refus `BUDGET` explique comment récupérer de la marge (non provocable sans 1 Gio de contenus : vérifier le texte dans `Messages*.properties`).
 
 ### Copie locale de l'invité

@@ -208,13 +208,13 @@ final class Dialogs {
     double mebibytes = 1 << 20;
     Object measured = refusal.measured;
     Object limit = refusal.limit;
-    if (refusal.reason == ContentCheck.Reason.TAILLE
+    if (refusal.reason == ContentCheck.Reason.SIZE
         || refusal.reason == ContentCheck.Reason.BUDGET && refusal.limit != ContentCheck.MAX_SHARED_CONTENTS) {
       measured = refusal.measured / mebibytes;
       limit = refusal.limit / mebibytes;
     } else if (refusal.reason == ContentCheck.Reason.BUDGET) {
       key += ".contents";
-    } else if (refusal.reason == ContentCheck.Reason.NOM && refusal.measured < 0) {
+    } else if (refusal.reason == ContentCheck.Reason.NAME && refusal.measured < 0) {
       key += ".duplicate";
     }
     return text(key, refusal.entry, measured, limit, refusal.reference);
