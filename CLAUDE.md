@@ -2,7 +2,7 @@
 
 Plugin Sweet Home 3D (Java, `.sh3p`) pour l'édition multi-utilisateurs en temps réel d'un même plan. Un serveur auto-hébergé est visé pour une v2.
 
-Docs de conception en français ; identifiants de code en anglais.
+README et docs utilisateur ou contributeur en anglais, doublés d'une version française ; docs de conception (`.scratch/`, `docs/adr/`, `GLOSSARY.md`) en français ; identifiants de code en anglais.
 
 ## Agent skills
 

@@ -1,5 +1,7 @@
 # Checklist manuelle de l'interface
 
+[English](manual-checklist.md) | Français
+
 Les tests automatisés ne lancent l'interface de Sweet Home 3D que pour le rebranchement des actions, sans 3D ni clavier. Cette checklist la couvre, à passer avant chaque release. Chaque ticket qui touche l'interface y ajoute ses vérifications, dans la section concernée.
 
 ## Passes
