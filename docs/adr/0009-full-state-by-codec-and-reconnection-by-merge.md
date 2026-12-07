@@ -2,7 +2,7 @@
 
 Un invité qui arrive ou se reconnecte reçoit un état complet. Celui-ci n'est pas un `.sh3d` : c'est une suite de créations, une par objet, plus les groupes de propriétés du `Home`, écrite avec le codec des opérations. Il porte le `seq` de l'hôte et les SHA-1 des contenus, et l'invité ne demande que ceux qu'il n'a pas. L'hôte ne garde aucun journal par invité. Une reconnexion reçoit un nouvel état complet, sur lequel l'invité réapplique ce que l'hôte n'avait pas reçu de lui, par le mécanisme des écritures en attente.
 
-Pourquoi : il n'y a qu'un codec, qu'un chemin de contenus (validation et budget de l'[ADR 0007](0007-filtrage-des-contenus-a-l-emission-et-chez-l-hote.md)) et qu'une façon d'appliquer un groupe. La reconnexion ne demande à l'hôte aucune mémoire de l'invité, et une coupure courte ne perd rien.
+Pourquoi : il n'y a qu'un codec, qu'un chemin de contenus (validation et budget de l'[ADR 0007](0007-content-filtering-at-sender-and-host.md)) et qu'une façon d'appliquer un groupe. La reconnexion ne demande à l'hôte aucune mémoire de l'invité, et une coupure courte ne perd rien.
 
 ## Considered Options
 

@@ -49,7 +49,7 @@ import org.junit.jupiter.api.Test;
 
 /** Runs against the real Sweet Home 3D window; needs a display. */
 public class ActionRewiringTest {
-  /** Origins of each action in a Sweet Home 3D 7.5 / 7.6.1 window, from docs/research/interception-actions.md §3. */
+  /** Origins of each action in a Sweet Home 3D 7.5 / 7.6.1 window, from docs/research/action-interception.md §3. */
   private static final Map<ActionType, Integer> ORIGINS = new EnumMap<>(ActionType.class);
 
   static {

@@ -7,7 +7,7 @@ Les contrôles des contenus reçus (DOCTYPE, références hors de l'unité de tr
 
 Un invité contrôle aussi tout ce qu'il reçoit, par sécurité. Mais s'il refuse un contenu, c'est que l'hôte est modifié ou que l'environnement diffère. Il quitte alors la session au lieu d'afficher un remplaçant.
 
-Pourquoi : un invité n'a pas le droit de refuser une opération, puisque l'ordre de l'hôte fait foi ([ADR 0002](0002-hote-ordonne-derniere-ecriture-gagne.md)). Filtrer en amont garantit qu'un hôte honnête n'envoie que des contenus que tout invité accepte. Aucun participant ne voit donc jamais d'objet dégradé.
+Pourquoi : un invité n'a pas le droit de refuser une opération, puisque l'ordre de l'hôte fait foi ([ADR 0002](0002-host-orders-last-write-wins.md)). Filtrer en amont garantit qu'un hôte honnête n'envoie que des contenus que tout invité accepte. Aucun participant ne voit donc jamais d'objet dégradé.
 
 ## Considered Options
 

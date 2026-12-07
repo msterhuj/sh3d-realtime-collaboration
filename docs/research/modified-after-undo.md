@@ -6,7 +6,7 @@ Sources :
 - archive officielle `SweetHome3D-7.6.1-src.zip` (SourceForge, SHA-256 `b82de760…beee6`). Chemins relatifs à `src/com/eteks/sweethome3d/`, numéros de ligne de 7.6.1 ;
 - archive 7.5 (`SweetHome3D-7.5-src`) : `HomeController`, `Home`, `HomeEnvironment`, `HomeFramePane`, `MacOSXConfiguration`, `AutoRecoveryManager`, `ThreadedTaskPanel` identiques à 7.6.1 hormis l'en-tête de copyright (diff). `SweetHome3D.java` diffère (accueil SourceForge) : ses numéros de ligne ne valent que pour 7.6.1.
 
-Complète `sh3d-enregistrement-recuperation.md` (§1 récupération, §2 fermeture, §4 « Piège »), sans le répéter.
+Complète `sh3d-saving-and-recovery.md` (§1 récupération, §2 fermeture, §4 « Piège »), sans le répéter.
 
 Étiquettes : **mesuré** = exécuté ici ; **lu** = lu dans la source citée ; **inféré** = conclusion tirée de la lecture, non exécutée. Environnement des mesures : macOS arm64, Corretto 17.0.9, `HomeController` et `Home` de 7.6.1 **compilés depuis les sources**, `DefaultUserPreferences`, vues remplacées par des proxys vides. Une modification locale est un `AbstractUndoableEdit` posté sur le support d'annulation du contrôleur. Une opération distante est un setter de mur suivi de `setModified(true)`.
 

@@ -9,7 +9,7 @@ import java.beans.PropertyChangeListener;
 
 /**
  * Keeps a home modified while remote changes applied to it are not saved, through undo and redo, and through a save
- * that cloned the home before the last of them (docs/research/modified-apres-annulation.md). On the EDT.
+ * that cloned the home before the last of them (docs/research/modified-after-undo.md). On the EDT.
  */
 final class ModifiedFlag implements ActionRewiring.Hook {
   private final Home home;

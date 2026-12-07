@@ -2,7 +2,7 @@
 
 Recherche du 2026-12-05 pour le ticket du protocole hôte-invités. Question : pour les valeurs transmises (snapshots d'objets à la création, groupes de propriétés à la modification), peut-on réutiliser le format XML de SH3D en l'appliquant à des fragments enveloppés dans `<home>…</home>` (option A), ou faut-il un codec binaire écrit à la main (option B) ? Rappel : la sérialisation Java est exclue (RCE à la désérialisation).
 
-Sources : archive officielle `SweetHome3D-7.6.1-src.zip` (SourceForge, `SweetHome3D-source/SweetHome3D-7.6.1-src/`), lue sans rien exécuter. Les chemins sont relatifs à `src/com/eteks/sweethome3d/`, numéros de ligne de 7.6.1. Complète `sh3d-plugin-api.md` §7, `sh3d-inventaire-modele.md` et `sh3d-contenus.md`, sans les répéter. « inféré » = conclusion tirée de la lecture, non testée avec SH3D. Les mesures du §5 ont été faites avec le JDK seul (OpenJDK 21, macOS), sans le code de SH3D.
+Sources : archive officielle `SweetHome3D-7.6.1-src.zip` (SourceForge, `SweetHome3D-source/SweetHome3D-7.6.1-src/`), lue sans rien exécuter. Les chemins sont relatifs à `src/com/eteks/sweethome3d/`, numéros de ligne de 7.6.1. Complète `sh3d-plugin-api.md` §7, `sh3d-model-inventory.md` et `sh3d-contents.md`, sans les répéter. « inféré » = conclusion tirée de la lecture, non testée avec SH3D. Les mesures du §5 ont été faites avec le JDK seul (OpenJDK 21, macOS), sans le code de SH3D.
 
 ## Résumé
 
@@ -15,7 +15,7 @@ Sources : archive officielle `SweetHome3D-7.6.1-src.zip` (SourceForge, `SweetHom
    - `set*Attributes` (protected), qui appliquent **tous** les attributs, valeurs par défaut comprises.
 
    Les références vers des objets absents du document sont **remises à `null`** (niveau) ou ignorées (murs joints) : il faut les relier ensuite aux objets du home vivant, par id.
-3. **Couverture** : le format couvre **toutes** les propriétés « doc » de `sh3d-inventaire-modele.md`, y compris les propriétés personnalisées (`String` et `Content`) et les champs fixés à la création (`resizable`, `deformable`, `texturable`, `horizontallyRotatable`, `doorOrWindow`, `dropOnTopElevation`). Écarts :
+3. **Couverture** : le format couvre **toutes** les propriétés « doc » de `sh3d-model-inventory.md`, y compris les propriétés personnalisées (`String` et `Content`) et les champs fixés à la création (`resizable`, `deformable`, `texturable`, `horizontallyRotatable`, `doorOrWindow`, `dropOnTopElevation`). Écarts :
    - le **prix** et **`movable`** d'un **groupe** sont écrits mais pas relus ;
    - le **nom**, le **`renderer`** et les propriétés personnalisées des caméras **top et visiteur** sont écrits mais pas relus ;
    - les **caractères de contrôle** d'une chaîne ne sont pas échappés (XML mal formé), et `\t`/`\r` dans un attribut reviennent sous forme d'espace ;
@@ -101,7 +101,7 @@ Crochets protected disponibles :
 
 - **Niveau** : `this.levels` (private) n'est rempli que par les éléments `<level>` du document. Pour un meuble ou un mur dont le niveau n'est pas dans le fragment, `setLevel(this.levels.get(id))` pose **`null`**.
   - Solution (inférée) : dans `resolveObject`, noter `objet → attributs.get("level")` ; après le parse, retrouver le niveau vivant par id et faire `setLevel` au moment de l'insertion dans le home vivant. On le fait de toute façon, puisque `Home.add*` impose `selectedLevel` (`sh3d-plugin-api.md` §5).
-- **Murs joints** : `joinedWalls` (private) n'est résolu qu'entre murs du document (l. 868-884). Un id absent est ignoré sans erreur. Solution : noter `wallAtStart`/`wallAtEnd` dans `resolveObject`, puis relier aux murs vivants par id. La réciprocité reste à poser explicitement (`sh3d-inventaire-modele.md` §9).
+- **Murs joints** : `joinedWalls` (private) n'est résolu qu'entre murs du document (l. 868-884). Un id absent est ignoré sans erreur. Solution : noter `wallAtStart`/`wallAtEnd` dans `resolveObject`, puis relier aux murs vivants par id. La réciprocité reste à poser explicitement (`sh3d-model-inventory.md` §9).
 - **Enfants d'un groupe** : ils sont **imbriqués** dans l'élément du groupe et construits par le handler (pile `groupsFurniture`, l. 568 et 663). Un snapshot de groupe contient donc des snapshots complets de ses enfants, et non des références.
   - Grouper des meubles existants (dans SH3D : `DELETE` des meubles puis `ADD` d'un groupe contenant **les mêmes instances**, `sh3d-plugin-api.md` §3) donnerait chez le récepteur de **nouvelles instances, avec les mêmes ids**. Il faut alors supprimer les anciennes (inféré).
   - Substituer l'instance vivante dans `resolveObject` est possible, mais `setPieceOfFurnitureAttributes` la modifierait (événements sur le modèle vivant) et le constructeur de `HomeFurnitureGroup` retirerait son niveau. C'est déconseillé (inféré).
@@ -115,7 +115,7 @@ Crochets protected disponibles :
   2. sinon `contentContext.lookupContent(nom)`, mais `setContentContext` et `HomeContentContext` sont **package-private** (l. 516), donc inaccessibles ;
   3. sinon, recherche d'une ressource du catalogue de même `catalogId` (`isSameContent`, par nom d'entrée de jar) ;
   4. sinon `SAXException("Missing URL base")`.
-- **Surcharge** (inférée) : `parseContent` reçoit `attributs`, ce qui inclut `catalogId`. Elle renvoie le `Content` local associé au digest, en réutilisant **la même instance** par digest (`sh3d-contenus.md` §5.1). Si l'asset n'est pas encore là, elle lève une `SAXException`. Le parse étant synchrone, **l'asset doit être disponible avant d'appliquer le snapshot**. L'alternative (contenu provisoire puis remplacement) oblige à reconstruire les `HomeTexture`, `HomeMaterial` et `BackgroundImage`, qui sont immuables.
+- **Surcharge** (inférée) : `parseContent` reçoit `attributs`, ce qui inclut `catalogId`. Elle renvoie le `Content` local associé au digest, en réutilisant **la même instance** par digest (`sh3d-contents.md` §5.1). Si l'asset n'est pas encore là, elle lève une `SAXException`. Le parse étant synchrone, **l'asset doit être disponible avant d'appliquer le snapshot**. L'alternative (contenu provisoire puis remplacement) oblige à reconstruire les `HomeTexture`, `HomeMaterial` et `BackgroundImage`, qui sont immuables.
 - **Motif de mur** : résolu par nom dans `preferences.getPatternsCatalog()` (l. 1506-1513), et ignoré s'il est inconnu. Il faut passer les préférences du plugin au constructeur. `new HomeXMLHandler()` sans préférences crée un `DefaultUserPreferences(false, null)` (l. 510), qui ne lit pas les catalogues (`io/DefaultUserPreferences.java:61-75`).
 
 ### 2.4 Pas de mise à jour partielle
@@ -135,7 +135,7 @@ Crochets protected disponibles :
 
 ## 3. Couverture des propriétés persistées
 
-### 3.1 Comparaison avec `sh3d-inventaire-modele.md`
+### 3.1 Comparaison avec `sh3d-model-inventory.md`
 
 | Classe | Couvert (écrit **et** relu) | Écarts |
 |---|---|---|
@@ -207,7 +207,7 @@ Micro-benchmark (JDK 21, `SAXParser` durci réutilisé avec `reset()`, handler q
 
 ## 6. Option B : types à encoder
 
-À partir de `sh3d-inventaire-modele.md` et des constructeurs relus ici.
+À partir de `sh3d-model-inventory.md` et des constructeurs relus ici.
 
 **Scalaires** : `boolean`, `int`, `long` (`Camera.time`), `float`, `Float`/`Integer`/`Long` nullables (hauteurs de mur, couleurs, `shininess`, `modelSize`, `pitch` d'un `Label`), `String` nullable, `BigDecimal` (`price`, `valueAddedTaxPercentage`).
 
@@ -238,7 +238,7 @@ Micro-benchmark (JDK 21, `SAXParser` durci réutilisé avec `reset()`, handler q
 | `Camera` (dans les listes) | id, name, lens, x, y, z, yaw, pitch, fieldOfView, time, renderer, propriétés |
 | propriétés personnalisées | `Map<String, String | Content>` |
 
-**Références (3 + 1)** : niveau (id), mur (id, pour les jonctions), enfants d'un groupe (snapshots imbriqués). S'y ajoutent les contenus, désignés par leur digest (`sh3d-contenus.md` §4). Le motif de mur (`TextureImage`) est désigné par son nom dans le catalogue local.
+**Références (3 + 1)** : niveau (id), mur (id, pour les jonctions), enfants d'un groupe (snapshots imbriqués). S'y ajoutent les contenus, désignés par leur digest (`sh3d-contents.md` §4). Le motif de mur (`TextureImage`) est désigné par son nom dans le catalogue local.
 
 **Snapshots** : 15 classes à construire chacune avec le bon constructeur. Les champs fixés à la création passent par `Catalog*` (`CatalogPieceOfFurniture`, `CatalogDoorOrWindow`, `CatalogLight`, `CatalogShelfUnit`, avec 25 à 30 arguments chacun, l. 1274-1316), et l'ordre des setters compte (`boundToWall` en dernier, `visibleIn3D` avant `elevation`, pitch et roll seulement si la rotation horizontale est permise).
 
@@ -249,7 +249,7 @@ Taille du travail (inféré) : ~12 encodeurs de valeurs plus une table d'environ
 ## Inconnues
 
 - **Rien n'a été exécuté avec SH3D** : la sous-classe d'exporteur, la sous-classe de handler (`resolveObject` + `parseContent` + reliaison par id), la transplantation par `clone()` et la capture de valeurs isolées dans `resolveObject` (§2.4) sont déduites de la lecture. Un premier prototype devrait faire l'aller-retour export → parse → comparaison champ par champ, pour chaque classe du §3.1.
-- **Stabilité de `HomeXMLExporter`/`HomeXMLHandler` entre versions** : non comparée (seules les classes de `sh3d-contenus.md` §8 l'ont été). Ce sont des classes `io`, sans garantie d'API. Un pair 7.5 et un pair 7.6.1 ont le même format (`sh3d-plugin-api.md`, en-tête), mais un écart de version entre l'hôte et un invité n'est pas couvert.
+- **Stabilité de `HomeXMLExporter`/`HomeXMLHandler` entre versions** : non comparée (seules les classes de `sh3d-contents.md` §8 l'ont été). Ce sont des classes `io`, sans garantie d'API. Un pair 7.5 et un pair 7.6.1 ont le même format (`sh3d-plugin-api.md`, en-tête), mais un écart de version entre l'hôte et un invité n'est pas couvert.
 - **Défauts XML des JDK 8/11/15 embarqués** (résolution des entités externes, limites `jdk.xml.*`) : mesurés seulement sous JDK 21. Le durcissement proposé rend la question sans objet pour notre parseur, pas pour ceux de SH3D (`DefaultHomeInputStream`, `DAELoader`).
 - **Coût réel de `HomeXMLHandler`** (construction des `Catalog*` et setters) : non mesuré, seulement estimé.
-- **Ordre des événements** déclenchés chez le récepteur par la transplantation (`clone`, `add`, `setLevel`, jonctions) : non audité. Il interagit avec les cascades décrites dans `sh3d-inventaire-modele.md` §11.
+- **Ordre des événements** déclenchés chez le récepteur par la transplantation (`clone`, `add`, `setLevel`, jonctions) : non audité. Il interagit avec les cascades décrites dans `sh3d-model-inventory.md` §11.

@@ -195,7 +195,7 @@ class SessionWindowsTest {
     assertTrue(onEdt(() -> sessionItem(hostHome, 1).isEnabled()), "Join in a host window");
   }
 
-  /** Scenarios S1 and S3 of docs/research/modified-apres-annulation.md, at the host. */
+  /** Scenarios S1 and S3 of docs/research/modified-after-undo.md, at the host. */
   @Test
   void bothSessionLogsWarnThatReceivedModelsGoThroughAdditionalLoaders() throws Exception {
     String property = "com.eteks.sweethome3d.j3d.additionalLoaderClasses";

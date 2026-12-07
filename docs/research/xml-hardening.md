@@ -7,7 +7,7 @@ Sources :
 - sources du JDK : `src.zip` d'AdoptOpenJDK 8u292, Amazon Corretto 17.0.9 et OpenJDK 21.0.1, plus la branche `master` des dépôts `openjdk/jdk11u` et `openjdk/jdk15u` (GitHub) pour 11 et 15. Les chemins JDK sont relatifs au module `java.xml` (ou à la racine pour 8) ;
 - documentation : [module `java.xml` (JDK 21)](https://docs.oracle.com/en/java/javase/21/docs/api/java.xml/module-summary.html), [`XMLConstants` (Java 8)](https://docs.oracle.com/javase/8/docs/api/javax/xml/XMLConstants.html#ACCESS_EXTERNAL_DTD).
 
-Complète `sh3d-xml-fragments.md` §4 (sites de parse, absence de durcissement), `sh3d-contenus.md` (recréation par `TemporaryURLContent`) et `sh3d-plugin-api.md` §1-2 (runtimes embarqués, cycle de vie), sans les répéter. « inféré » = conclusion tirée de la lecture, non testée. Les mesures du §2.3 ont été faites avec le JDK seul (Corretto 17.0.9 et OpenJDK 21.0.1, macOS arm64), sans code de SH3D. **Java 8, 11 et 15 n'ont pas été exécutés** (le JDK 8 local est x86_64, inutilisable ici) : pour eux, seul le code source a été lu.
+Complète `sh3d-xml-fragments.md` §4 (sites de parse, absence de durcissement), `sh3d-contents.md` (recréation par `TemporaryURLContent`) et `sh3d-plugin-api.md` §1-2 (runtimes embarqués, cycle de vie), sans les répéter. « inféré » = conclusion tirée de la lecture, non testée. Les mesures du §2.3 ont été faites avec le JDK seul (Corretto 17.0.9 et OpenJDK 21.0.1, macOS arm64), sans code de SH3D. **Java 8, 11 et 15 n'ont pas été exécutés** (le JDK 8 local est x86_64, inutilisable ici) : pour eux, seul le code source a été lu.
 
 ## Résumé
 
@@ -31,7 +31,7 @@ Recherche de `SAXParserFactory|DocumentBuilderFactory|XMLInputFactory|Transforme
 | Site | Entrée | Atteignable par un pair ? |
 |---|---|---|
 | `j3d/DAELoader.java:180-184` `parseXMLStream` | octets du modèle (`load(URL)` → `openStream`) | **oui** : tout modèle chargé par `ModelManager` |
-| `io/DefaultHomeInputStream.java:368-373` `readHomeXML` | entrée `Home.xml` d'un `.sh3d`, ou un flux XML nu | seulement si l'on fait ouvrir un `.sh3d` reçu par SH3D (`HomeController.open`, `sh3d-contenus.md` point 9). Notre codec utilise son propre parseur durci (`sh3d-xml-fragments.md` §4.1) |
+| `io/DefaultHomeInputStream.java:368-373` `readHomeXML` | entrée `Home.xml` d'un `.sh3d`, ou un flux XML nu | seulement si l'on fait ouvrir un `.sh3d` reçu par SH3D (`HomeController.open`, `sh3d-contents.md` point 9). Notre codec utilise son propre parseur durci (`sh3d-xml-fragments.md` §4.1) |
 | `viewcontroller/HomeController.java:3296-3305` `readAvailableUpdates` | `http://www.sweethome3d.com/SweetHome3DUpdates.xml` (`viewcontroller/package.properties:146`) | non, mais il passe en **HTTP clair** : un attaquant sur le LAN qui fait du MITM peut injecter un DOCTYPE (inféré) |
 
 Les trois font `SAXParserFactory.newInstance()` puis `newSAXParser()` **à chaque appel** ; seul `HomeController` ajoute `setValidating(false)`, qui est déjà la valeur par défaut. Aucun ne pose d'`EntityResolver` : `DAEHandler` et `HomeXMLHandler` héritent de `DefaultHandler.resolveEntity`, qui renvoie `null` (aucune surcharge de `resolveEntity` dans ces fichiers). Le parse se fait sur un `InputStream` sans identifiant système : une entité à chemin relatif est résolue par rapport au dossier courant du processus (mesuré, cas `relativeSys`).
@@ -117,7 +117,7 @@ Autres mesures :
 
 ### 4.1 Barrière « pas de DOCTYPE » par pré-parse (retenue)
 
-Avant de matérialiser un modèle reçu (`sh3d-contenus.md` §5), parser **l'entrée principale** avec un parseur JDK qui lève une exception dans `startDTD`. Ce rappel arrive à la déclaration du DOCTYPE, avant que le sous-ensemble interne ou une DTD externe soit traité. Si un DOCTYPE est vu → refuser le modèle. Si le parse échoue avant tout DOCTYPE (OBJ, 3DS, XML mal formé), `DAELoader` échouera au même endroit sans avoir résolu d'entité : accepter.
+Avant de matérialiser un modèle reçu (`sh3d-contents.md` §5), parser **l'entrée principale** avec un parseur JDK qui lève une exception dans `startDTD`. Ce rappel arrive à la déclaration du DOCTYPE, avant que le sous-ensemble interne ou une DTD externe soit traité. Si un DOCTYPE est vu → refuser le modèle. Si le parse échoue avant tout DOCTYPE (OBJ, 3DS, XML mal formé), `DAELoader` échouera au même endroit sans avoir résolu d'entité : accepter.
 
 ```java
 static boolean hasDoctype(InputStream in) throws ParserConfigurationException, SAXException {
@@ -141,7 +141,7 @@ Mesuré sous 17 et 21 :
 Pourquoi un pré-parse plutôt qu'un scan d'octets : la barrière utilise **le même décodeur** que `DAELoader` (même implémentation, même détection d'encodage). Un `grep "<!DOCTYPE"` devrait gérer à la main UTF-16/32 avec ou sans BOM, EBCDIC et la déclaration `encoding`. L'équivalence suppose qu'aucune fonctionnalité de `DAELoader` ne change le décodage : il n'en active aucune (inféré).
 
 Où l'appliquer :
-- à l'entrée principale de **chaque** contenu `model` reçu, qu'il s'agisse d'un fichier seul ou d'une entrée de zip (`sh3d-contenus.md` §5, « Primaire »), quel que soit son nom (§1.2) ;
+- à l'entrée principale de **chaque** contenu `model` reçu, qu'il s'agisse d'un fichier seul ou d'une entrée de zip (`sh3d-contents.md` §5, « Primaire »), quel que soit son nom (§1.2) ;
 - à `Home.xml` si l'on fait un jour ouvrir un `.sh3d` reçu par SH3D, et à chaque modèle qu'il contient.
 
 Les autres entrées (MTL, textures, icônes) ne sont jamais parsées comme XML.

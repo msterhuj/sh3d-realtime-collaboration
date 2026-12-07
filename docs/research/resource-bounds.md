@@ -8,7 +8,7 @@ Sources :
 - JDK : `src.zip` d'OpenJDK 21.0.1 (`java.desktop/com/sun/imageio/plugins/{png,jpeg,wbmp}/…`, `java.desktop/javax/imageio/ImageIO.java`, `java.base/java/util/zip/ZipInputStream.java`) ;
 - corpus réels, téléchargés le 2026-12-05 : les 1 330 zips de modèles listés sur [sweethome3d.com/freeModels.jsp](https://www.sweethome3d.com/freeModels.jsp) (128 Mo ; 26 zips `reallusion/` sont servis tronqués à 256 Kio et ont été écartés, reste 1 304), et les 11 maisons `.sh3d` de [la galerie](https://www.sweethome3d.com/gallery.jsp) (5,9 à 74,9 Mo).
 
-Complète `sh3d-contenus.md` (§5 : recréation par `TemporaryURLContent` ; §9 : « borner les tailles annoncées »), `xml-durcissement.md` et `url-absolues-modeles.md` (zip toujours reconstruit par le récepteur, passe de contrôle par entrée), sans les répéter.
+Complète `sh3d-contents.md` (§5 : recréation par `TemporaryURLContent` ; §9 : « borner les tailles annoncées »), `xml-hardening.md` et `absolute-urls-in-models.md` (zip toujours reconstruit par le récepteur, passe de contrôle par entrée), sans les répéter.
 
 Étiquettes : **mesuré** = exécuté ici ; **lu** = lu dans la source citée ; **inféré** = conclusion tirée de la lecture, non exécutée. Environnement des mesures : macOS arm64. Corpus, en-têtes d'image et zips : OpenJDK 21.0.1, JDK seul. Chargeurs : Corretto 17.0.9, avec `OBJLoader`, `DAELoader`, `TextureManager` et `ModelManager` de SH3D 7.6.1 **compilés depuis les sources** (`--release 8`), les jars Java 3D 1.6.2a et les natifs JOGL `lib/java3d-1.6/macosx` de l'archive. **Java 8 n'a pas été exécuté** (le JDK 8 local est x86_64 et la machine n'a pas Rosetta). Les durées valent pour cette machine.
 
@@ -151,7 +151,7 @@ Une entrée de 1 Gio de zéros, compressée au niveau 9, donne un zip de 1,04 Mo
 
 Contenus de la galerie au-delà de 8 Mio : 4 ; au-delà de 16 Mio : 1, l'OBJ de 48,6 Mo du contenu 333 de `Georgia`, un import Collada réécrit en OBJ.
 
-Toutes ces maisons embarquent aussi les contenus du catalogue (`INCLUDE_ALL_CONTENT`, `sh3d-contenus.md` point 6). Ceux-là ne sont pas transférés en session (`catalogId` + digest). Les chiffres « par maison » majorent donc ce qu'une arrivée transfère réellement.
+Toutes ces maisons embarquent aussi les contenus du catalogue (`INCLUDE_ALL_CONTENT`, `sh3d-contents.md` point 6). Ceux-là ne sont pas transférés en session (`catalogId` + digest). Les chiffres « par maison » majorent donc ce qu'une arrivée transfère réellement.
 
 ## 4. Bornes retenues
 
@@ -181,7 +181,7 @@ Choix :
    - que le budget de session reste suffisant (octets et nombre). On le **réserve** à ce moment-là, pour que des annonces simultanées ne dépassent pas le total.
 
    Refus = rien n'est transféré.
-2. **À la réception**, en flux : chaque morceau est écrit directement dans le `ZipOutputStream` du zip neuf (ticket 12), jamais dans un `byte[]` de la taille du contenu (`sh3d-contenus.md` §9). Un compteur par entrée compare les octets reçus à la taille annoncée. Au premier octet de trop, on abandonne le contenu et on coupe le pair (inféré : rien de légitime ne produit ce cas).
+2. **À la réception**, en flux : chaque morceau est écrit directement dans le `ZipOutputStream` du zip neuf (ticket 12), jamais dans un `byte[]` de la taille du contenu (`sh3d-contents.md` §9). Un compteur par entrée compare les octets reçus à la taille annoncée. Au premier octet de trop, on abandonne le contenu et on coupe le pair (inféré : rien de légitime ne produit ce cas).
 3. **Passe par entrée sur le zip écrit, avant `new TemporaryURLContent(…)`** : la même passe que la barrière DOCTYPE (ticket 11) et le contrôle des références (ticket 12). Pour **chaque** entrée, quel que soit son nom ou son rôle, on lit l'en-tête comme ci-dessous et on refuse au-delà de 2²⁶ px. Toutes les entrées sont concernées : un chargeur décode comme texture n'importe quelle entrée désignée par `map_Kd`, `init_from` ou `MATERIAL_MAPNAME`, et une texture, une icône ou une image de fond reçue seule est aussi un contenu à une entrée.
 
 ```java

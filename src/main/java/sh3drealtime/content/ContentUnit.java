@@ -28,7 +28,7 @@ import java.util.zip.ZipFile;
 /**
  * A content as SH3D records it in a .sh3d: the entries {@code DefaultHomeOutputStream.writeHome} writes for it,
  * and the SHA-1 {@code ContentDigestManager} gives it, recomputed with the guaranteed API only
- * (docs/research/sh3d-contenus.md §2-4). Tied to SH3D's io package: reread it on each SH3D upgrade.
+ * (docs/research/sh3d-contents.md §2-4). Tied to SH3D's io package: reread it on each SH3D upgrade.
  */
 public final class ContentUnit {
   private static final Map<Content, ContentUnit> CACHE = new WeakHashMap<>();

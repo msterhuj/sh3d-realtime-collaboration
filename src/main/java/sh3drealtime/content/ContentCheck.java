@@ -34,8 +34,8 @@ import org.xml.sax.ext.DefaultHandler2;
 
 /**
  * Decides whether a content is safe to hand to SH3D, with fixed bounds so that every participant decides
- * alike. The bounds and rules follow docs/research/bornes-ressources.md, url-absolues-modeles.md and
- * xml-durcissement.md, and are tied to SH3D's loaders: reread them on each SH3D upgrade.
+ * alike. The bounds and rules follow docs/research/resource-bounds.md, absolute-urls-in-models.md and
+ * xml-hardening.md, and are tied to SH3D's loaders: reread them on each SH3D upgrade.
  */
 public final class ContentCheck {
 

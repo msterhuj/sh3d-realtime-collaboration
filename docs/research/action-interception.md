@@ -56,7 +56,7 @@ Pile mesurée dans `init()` (7.5 et 7.6.1) : `PluginManager.getPlugins < HomePlu
 | Vue 3D détachée, `JFrame` (macOS multi-écran) | `createMenuBar` appelé au détachement | décorateur de l'entrée courante de l'`ActionMap` | `HomePane.java:4146` |
 
 - Le décorateur garde l'action reçue dans un champ privé, et son `actionPerformed` est `final` (`ResourceAction.java:243-273`). Il transmet en revanche `getValue`, `putValue` et `setEnabled` à l'action décorée (`:278-296`) (lu).
-- `ControllerAction.actionPerformed` appelle `HomeController.undo()` par `Method.invoke` (`swing/ControllerAction.java:123-126`). `undo()` et `redo()` ne sont appelés que par ces actions (`modified-apres-annulation.md` §1) (lu).
+- `ControllerAction.actionPerformed` appelle `HomeController.undo()` par `Method.invoke` (`swing/ControllerAction.java:123-126`). `undo()` et `redo()` ne sont appelés que par ces actions (`modified-after-undo.md` §1) (lu).
 - `HomePane.setEnabled` et `setUndoRedoName` relisent l'`ActionMap` à chaque appel (`HomePane.java:2726-2769`). Une enveloppe placée dans l'`ActionMap` reçoit donc les mises à jour de nom et d'état, et doit les transmettre (lu, mesuré).
 - Les menus contextuels ne sont construits qu'une fois. Les seuls menus reconstruits ensuite sont « Ouvrir récent » et les tris et colonnes des meubles, qui ne contiennent pas ces actions (lu).
 
@@ -133,7 +133,7 @@ Résultats identiques en 7.5 (Aqua et Metal) et en 7.6.1 (Aqua). Texte des élé
 
 - **Actions** : `CLOSE`, `SAVE`, `SAVE_AS` et `SAVE_AND_COMPRESS` sont créées comme `UNDO` (`HomePane.java:325-328`) et rebranchées par le même parcours (§3). `HomeView.ActionType` n'a pas de `SAVE_AS_AND_COMPRESS` (`viewcontroller/HomeView.java:41-42`), et `HomeController.saveAsAndCompress()` (`:2564`) n'a aucun appelant dans les sources (lu).
 - **Coupure** : `save(String, …)` clone la maison dans l'EDT puis confie l'écriture à un exécuteur (`HomeController.java:2572-2630`). Entre le clone et le retour de l'action, aucune boucle d'événements ne tourne. Les dialogues (choix du fichier pour « Enregistrer sous », version plus récente, « Enregistrer ? ») viennent avant le clone, et les salves appliquées pendant ces dialogues sont dans le fichier (lu, inféré). Le `seq` de la dernière salve distante appliquée, lu dans « après », est donc exactement le contenu du fichier. Ordre mesuré : après `SAVE`, puis `MODIFIED true→false` dans un événement ultérieur (`updateSavedHome`, `:2636-2656`).
-- **Règle pour le ticket 16** (inféré) : au passage de `modified` à false, si le dernier `seq` appliqué dépasse celui noté dans « après », rebasculer `VIDEO_QUALITY` (`modified-apres-annulation.md` §3) dans un `invokeLater`, pour éviter la réentrance de l'écouteur `MODIFIED`. Si l'enregistrement est annulé ou échoue, la marque reste sans effet. Elle est écrasée par l'enregistrement suivant.
+- **Règle pour le ticket 16** (inféré) : au passage de `modified` à false, si le dernier `seq` appliqué dépasse celui noté dans « après », rebasculer `VIDEO_QUALITY` (`modified-after-undo.md` §3) dans un `invokeLater`, pour éviter la réentrance de l'écouteur `MODIFIED`. Si l'enregistrement est annulé ou échoue, la marque reste sans effet. Elle est écrasée par l'enregistrement suivant.
 - **Fermeture avec « Enregistrer »** : `close()` appelle `save(…, closeTask)` (`HomeController.java:2498-2502`). Trois voies y mènent :
   - l'action `CLOSE` (menu, Ctrl+W), rebranchée ;
   - la case de fermeture, par `windowClosing` (`HomeFramePane.java:207-209`) ;
