@@ -13,6 +13,7 @@ import com.eteks.sweethome3d.model.DoorOrWindow;
 import com.eteks.sweethome3d.model.Home;
 import com.eteks.sweethome3d.model.HomeDoorOrWindow;
 import com.eteks.sweethome3d.model.HomeEnvironment;
+import com.eteks.sweethome3d.model.HomeFurnitureGroup;
 import com.eteks.sweethome3d.model.HomeLight;
 import com.eteks.sweethome3d.model.HomeMaterial;
 import com.eteks.sweethome3d.model.HomeObject;
@@ -66,6 +67,12 @@ final class PropertyTable {
   static final String PLUGIN_KEY_PREFIX = "sh3drealtime.";
   /** A received value the receiver cannot use, as an unknown wall pattern: its property is left as is. */
   static final Object IGNORED = new Object();
+  /**
+   * First group of every piece of furniture: the id of its group, null at the top of the home, and its index there.
+   * {@code SyncedHome} reads and writes it, from a table of the home's furniture.
+   */
+  static final Group CONTAINER = group("container",
+      property("parent", Type.PIECE, null, null), property("index", Type.INT, null, null));
 
   private PropertyTable() {}
 
@@ -500,7 +507,25 @@ final class PropertyTable {
         (id, piece) -> new HomeShelfUnit(id, (ShelfUnit) piece),
         group("shelves",
             property("shelfElevations", Type.FLOATS, HomeShelfUnit::getShelfElevations, HomeShelfUnit::setShelfElevations),
-            property("shelfBoxes", Type.BOXES, HomeShelfUnit::getShelfBoxes, HomeShelfUnit::setShelfBoxes)));
+            property("shelfBoxes", Type.BOXES, HomeShelfUnit::getShelfBoxes, HomeShelfUnit::setShelfBoxes))),
+    /** Its other values derive from its children, or SH3D relays them to its children. */
+    FURNITURE_GROUP(PIECE_OF_FURNITURE, HomeFurnitureGroup.class,
+        new Property[] {property("children", Type.PIECES, (HomeFurnitureGroup group) ->
+            group.getFurniture().stream().map(HomeObject::getId).toArray(String[]::new), null)},
+        furnitureGroupGroups()) {
+      /** {@code creation} holds the children themselves, as {@code SyncedHome} found them. */
+      @Override
+      @SuppressWarnings("unchecked")
+      HomeObject create(String id, Object[] creation, Object[][] groups, UserPreferences preferences) {
+        HomeFurnitureGroup group = new HomeFurnitureGroup(id, (List<HomePieceOfFurniture>) creation[0],
+            (Float) value(groups, "angle"), (Boolean) value(groups, "modelMirrored"), (String) value(groups, "name"));
+        // Copied from the first child by SH3D: the group's own come with its creation.
+        for (String key : new ArrayList<>(group.getPropertyNames())) {
+          group.setProperty(key, null);
+        }
+        return group;
+      }
+    };
 
     final Class<?> type;
     /** The kind whose home collection holds this kind's objects, and gives their index: furniture for its subclasses. */
@@ -532,6 +557,10 @@ final class PropertyTable {
 
     Kind(Class<?> type, boolean fixed, Property[] creation, Group... groups) {
       this(null, type, fixed, creation, groups, null, null);
+    }
+
+    Kind(Kind collection, Class<?> type, Property[] creation, Group... groups) {
+      this(collection, type, false, creation, groups, null, null);
     }
 
     private Kind(Kind collection, Class<?> type, boolean fixed, Property[] creation, Group[] groups, Class<?> piece,
@@ -599,6 +628,23 @@ final class PropertyTable {
 
     Object[] readCreation(Object object) {
       return read(creation, object);
+    }
+
+    /** True for the kinds of furniture, whose first group is {@link #CONTAINER}. */
+    boolean isFurniture() {
+      return collection == PIECE_OF_FURNITURE;
+    }
+
+    /** The model value of the group property named {@code name}. */
+    Object value(Object[][] groups, String name) {
+      for (int g = 0; g < groups.length; g++) {
+        for (int i = 0; i < groups[g].length; i++) {
+          if (this.groups.get(g).properties[i].name.equals(name)) {
+            return groups[g][i];
+          }
+        }
+      }
+      throw new IllegalArgumentException(name);
     }
 
     static Kind of(Object object) {
@@ -946,6 +992,23 @@ final class PropertyTable {
         return readString(in);
       }
     },
+    /** A piece of furniture by id, as a furniture group; {@code SyncedHome} resolves it. */
+    PIECE {
+      @Override
+      void addReferences(Object wire, Set<String> ids) {
+        LEVEL.addReferences(wire, ids);
+      }
+
+      @Override
+      void write(DataOutputStream out, Object value) throws IOException {
+        writeString(out, (String) value);
+      }
+
+      @Override
+      Object read(DataInputStream in) throws IOException {
+        return readString(in);
+      }
+    },
     /** A wall pattern by name in the local patterns catalog; an unknown one is ignored, as SH3D reading a file. */
     PATTERN {
       @Override
@@ -1240,6 +1303,7 @@ final class PropertyTable {
       }
     },
     STRINGS(STRING, String[].class),
+    PIECES(PIECE, String[].class),
     MATERIALS(MATERIAL, HomeMaterial[].class),
     SASHES(SASH, Sash[].class),
     LIGHT_SOURCES(LIGHT_SOURCE, LightSource[].class),
@@ -1305,10 +1369,13 @@ final class PropertyTable {
       return fields.length == 0 || wire == null ? wire : build(home, (Object[]) wire);
     }
 
-    /** Adds to {@code ids} those of the levels and walls {@code wire}, a value of this type, names. */
+    /** Adds to {@code ids} those of the levels, walls and furniture {@code wire}, a value of this type, names. */
     void addReferences(Object wire, Set<String> ids) {
       for (int i = 0; wire != null && i < fields.length; i++) {
         fields[i].addReferences(((Object[]) wire)[i], ids);
+      }
+      for (Object item : element == null || wire == null ? new Object[0] : (Object[]) wire) {
+        element.addReferences(item, ids);
       }
     }
 
@@ -1438,6 +1505,7 @@ final class PropertyTable {
   /** The groups of every piece of furniture, then {@code more}. */
   private static Group[] furnitureGroups(Group... more) {
     List<Group> groups = new ArrayList<>(Arrays.asList(
+        CONTAINER,
         group("level", property("level", Type.LEVEL, HomePieceOfFurniture::getLevel, HomePieceOfFurniture::setLevel)),
         group("catalogId",
             property("catalogId", Type.STRING, HomePieceOfFurniture::getCatalogId, HomePieceOfFurniture::setCatalogId)),
@@ -1521,6 +1589,38 @@ final class PropertyTable {
             property("currency", Type.STRING, HomePieceOfFurniture::getCurrency, HomePieceOfFurniture::setCurrency))));
     groups.addAll(Arrays.asList(more));
     return groups.toArray(new Group[0]);
+  }
+
+  /** Those of a piece a group has of its own, in table order: its angle without its location, its price if allowed. */
+  private static Group[] furnitureGroupGroups() {
+    Map<String, Group> piece = new HashMap<>();
+    for (Group group : furnitureGroups()) {
+      piece.put(group.name, group);
+    }
+    List<Group> groups = new ArrayList<>();
+    for (String name : Arrays.asList("container", "level", "catalogId", "name", "nameVisible", "namePosition",
+        "nameStyle", "nameAngle", "description", "information", "creator", "license")) {
+      groups.add(piece.get(name));
+    }
+    groups.add(group("angle", property("angle", Type.FLOAT, HomeFurnitureGroup::getAngle, HomeFurnitureGroup::setAngle)));
+    groups.add(piece.get("modelMirrored"));
+    groups.add(piece.get("visible"));
+    groups.add(piece.get("movable"));
+    // While a child has a price, the group's is their sum and SH3D refuses to set it.
+    groups.add(group("price", property("price", Type.DECIMAL,
+        (HomeFurnitureGroup group) -> childHasPrice(group) ? null : group.getPrice(),
+        (HomeFurnitureGroup group, BigDecimal price) -> {
+          if (!childHasPrice(group)) {
+            group.setPrice(price);
+          }
+        })));
+    groups.add(piece.get("valueAddedTaxPercentage"));
+    groups.add(piece.get("currency"));
+    return groups.toArray(new Group[0]);
+  }
+
+  private static boolean childHasPrice(HomeFurnitureGroup group) {
+    return group.getFurniture().stream().anyMatch(child -> child.getPrice() != null);
   }
 
   /**
