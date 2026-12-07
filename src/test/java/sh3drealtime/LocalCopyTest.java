@@ -110,7 +110,7 @@ class LocalCopyTest {
     assertNotNull(onEdt(copy::failure));
     assertTrue(onEdt(home::isModified));
     onEdt(() -> {
-      copy.end();
+      copy.endAndWait();
       return null;
     });
   }
@@ -127,7 +127,7 @@ class LocalCopyTest {
     assertNull(onEdt(copy::failure));
     assertFalse(onEdt(home::isModified));
     onEdt(() -> {
-      copy.end();
+      copy.endAndWait();
       return null;
     });
   }
@@ -151,7 +151,7 @@ class LocalCopyTest {
     assertNull(onEdt(copy::failure));
     assertFalse(onEdt(home::isModified));
     onEdt(() -> {
-      copy.end();
+      copy.endAndWait();
       return null;
     });
   }
@@ -168,7 +168,7 @@ class LocalCopyTest {
     assertNotNull(onEdt(copy::failure));
     assertTrue(onEdt(home::isModified));
     onEdt(() -> {
-      copy.end();
+      copy.endAndWait();
       return null;
     });
   }
