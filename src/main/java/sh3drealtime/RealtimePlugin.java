@@ -37,6 +37,7 @@ import sh3drealtime.session.Guest;
 import sh3drealtime.session.Host;
 import sh3drealtime.session.Opening;
 import sh3drealtime.session.RefusedContent;
+import sh3drealtime.session.Session;
 import sh3drealtime.session.Version;
 import sh3drealtime.sync.UndoOutcome;
 
@@ -158,53 +159,7 @@ public class RealtimePlugin extends Plugin {
    * none, and returns the port opened, {@code port} unless 0.
    */
   int openToNetwork(int port, String name, String password) throws IOException {
-    host = Host.open(getHome(), getUserPreferences(), EDT, port, version(), name, password,
-        new Host.Listener() {
-          @Override
-          public void remoteApplied() {
-            modifiedFlag.remoteApplied();
-          }
-
-          @Override
-          public void arrived(int id, String name) {
-            RealtimePlugin.this.arrived(id, name);
-          }
-
-          @Override
-          public void departed(int id, String name, Bye reason) {
-            presence(dialogs.text("departed." + reason, name));
-          }
-
-          @Override
-          public void contentsRefused(List<RefusedContent> refused) {
-            showRefusals(refused);
-          }
-
-          @Override
-          public void operationsRefused(int guest, int count) {
-            logRefusal(dialogs.text("operationsRefused", count, author(guest)));
-          }
-
-          @Override
-          public void contentRefused(int guest, ContentCheck.Refusal refusal) {
-            logRefusal(dialogs.text("guestContentRefused", author(guest), dialogs.describe(refusal)));
-          }
-
-          @Override
-          public boolean modalWindowShown() {
-            return RealtimePlugin.this.modalWindowShown();
-          }
-
-          @Override
-          public void editedUnderModalWindow(Object object, int author) {
-            editedUnderWindow(object, author);
-          }
-
-          @Override
-          public void deletedUnderModalWindow(Object object, int author) {
-            deletedUnderWindow(object, author);
-          }
-        });
+    host = Host.open(getHome(), getUserPreferences(), EDT, port, version(), name, password, new HostEvents());
     String home = getHome().getName() == null ? dialogs.text("sharedHome")
         : new File(getHome().getName()).getName().replaceFirst("(?i)\\.sh3d$", "");
     startSession(new File(SessionLog.folder(), home + " " + LocalCopy.TIME.format(LocalDateTime.now()) + ".log"),
@@ -413,26 +368,6 @@ public class RealtimePlugin extends Plugin {
     return false;
   }
 
-  private void editedUnderWindow(Object object, int author) {
-    signal(SessionLog.Severity.INFO, dialogs.text("editedUnderWindow", dialogs.objectName(object), author(author)));
-  }
-
-  /**
-   * A warning if the window closed with OK, or if it can't be told: SH3D's edit windows are option panes. Their OK
-   * writes nothing to an object deleted meanwhile, no more than Cancel, which only the pane's value tells apart.
-   */
-  private void deletedUnderWindow(Object object, int author) {
-    JOptionPane pane = modalWindow == null ? null : find(modalWindow, JOptionPane.class);
-    Object value = pane == null ? JOptionPane.OK_OPTION : pane.getValue();
-    if (Integer.valueOf(JOptionPane.OK_OPTION).equals(value)) {
-      signal(SessionLog.Severity.WARNING,
-          dialogs.text("deletedUnderWindow", dialogs.objectName(object), author(author)));
-    } else {
-      log(SessionLog.Severity.INFO,
-          dialogs.text("deletedUnderCancelledWindow", dialogs.objectName(object), author(author)));
-    }
-  }
-
   private static <T> T find(Component component, Class<T> type) {
     if (type.isInstance(component)) {
       return type.cast(component);
@@ -465,108 +400,10 @@ public class RealtimePlugin extends Plugin {
         dialogs.showMessage(arrival.originWindow(), dialogs.text("arrivalCancelled", arrival.text()));
       }
     });
-    Guest.Listener listener = new Guest.Listener() {
-      @Override
-      public void joined(String hostFileName) {
-        if (progress != null) {
-          progress.dispose();
-          progress = null;
-          joined = true;
-          updateActions();
-          startLocalCopy(hostFileName);
-          startGuestSession(arrival);
-        }
-      }
-
-      @Override
-      public void closed(Bye reason) {
-        guest = null;
-        if (joined) {
-          joined = false;
-          String path = localCopy.path();
-          endLocalCopy();
-          String cause = dialogs.text("end." + reason);
-          log(SessionLog.Severity.WARNING, cause);
-          endSession();
-          updateActions();
-          dialogs.showMessage(window(), dialogs.text("sessionEnded", cause, path));
-        } else if (progress != null) {
-          abandon();
-          dialogs.showMessage(arrival.originWindow(), dialogs.text("arrivalLost", arrival.text()));
-        }
-      }
-
-      @Override
-      public void reconnecting(Bye cause) {
-        reconnectCause = cause;
-        localCopy.write();
-        log(SessionLog.Severity.WARNING, dialogs.text("reconnecting." + cause));
-        if (bar != null) {
-          bar.reconnecting(System.currentTimeMillis());
-        }
-      }
-
-      @Override
-      public void reconnected() {
-        if (bar != null) {
-          if (reconnectCause == Bye.DIVERGED) {
-            signal(SessionLog.Severity.WARNING, dialogs.text("resynchronized"));
-          } else {
-            signal(SessionLog.Severity.INFO, dialogs.text("reconnected"));
-          }
-          updateSession();
-        }
-      }
-
-      @Override
-      public void remoteApplied() {
-        modifiedFlag.remoteApplied();
-      }
-
-      @Override
-      public void arrived(int id, String name) {
-        RealtimePlugin.this.arrived(id, name);
-      }
-
-      @Override
-      public void departed(int id, String name, Bye reason) {
-        presence(dialogs.text("departed." + reason, name));
-      }
-
-      @Override
-      public void contentsRefused(List<RefusedContent> refused) {
-        showRefusals(refused);
-      }
-
-      @Override
-      public void conflictLost(Object object, int author) {
-        signal(SessionLog.Severity.WARNING, dialogs.text("conflictLost", dialogs.objectName(object), author(author)));
-      }
-
-      @Override
-      public void duplicateRefused(Object object) {
-        log(SessionLog.Severity.INFO, dialogs.text("duplicateRefused", dialogs.objectName(object)));
-      }
-
-      @Override
-      public boolean modalWindowShown() {
-        return RealtimePlugin.this.modalWindowShown();
-      }
-
-      @Override
-      public void editedUnderModalWindow(Object object, int author) {
-        editedUnderWindow(object, author);
-      }
-
-      @Override
-      public void deletedUnderModalWindow(Object object, int author) {
-        deletedUnderWindow(object, author);
-      }
-    };
     // Within the progress dialog's loop: what the full state brings may dispose it at once.
     EventQueue.invokeLater(() -> {
       if (progress != null) {
-        arrival.guest.start(getHome(), listener);
+        arrival.guest.start(getHome(), new GuestEvents(arrival));
       }
     });
     progress.setVisible(true);
@@ -664,33 +501,27 @@ public class RealtimePlugin extends Plugin {
     return name == null ? dialogs.text("unknownAuthor") : name;
   }
 
+  /** The host's, or the guest's once joined; null if none. */
+  private Session session() {
+    return host != null ? host : joined ? guest : null;
+  }
+
   private void beforeUndo() {
-    if (host != null) {
-      host.beforeUndo();
-    } else if (guest != null && joined) {
-      guest.beforeUndo();
+    if (session() != null) {
+      session().beforeUndo();
     }
   }
 
   /** Filters what an undo or redo did by last writer, and signals what it kept, if anything. */
   private void undone(ActionType action) {
-    UndoOutcome outcome;
-    if (host != null) {
-      outcome = host.undone();
-    } else if (guest != null && joined) {
-      outcome = guest.undone();
-    } else {
+    if (session() == null) {
       return;
     }
+    UndoOutcome outcome = session().undone();
     if (outcome.effect != UndoOutcome.Effect.COMPLETE) {
       signal(outcome.effect == UndoOutcome.Effect.NONE ? SessionLog.Severity.WARNING : SessionLog.Severity.INFO,
           dialogs.describeUndo(action == ActionType.UNDO ? "undo" : "redo", outcome, names));
     }
-  }
-
-  private void arrived(int id, String name) {
-    names.put(id, name);
-    presence(dialogs.text("arrived", name));
   }
 
   /** An arrival or a departure of another participant. */
@@ -702,15 +533,11 @@ public class RealtimePlugin extends Plugin {
   }
 
   private void updateSession() {
-    Map<Integer, String> participants = host != null ? host.participants() : guest.participants();
+    Map<Integer, String> participants = session().participants();
     names.putAll(participants);
-    if (host != null) {
-      bar.role(dialogs.text("hostRole", participants.size()));
-      bar.window.participants(participants, Host.ID);
-    } else {
-      bar.role(dialogs.text("guestRole", participants.get(Host.ID)));
-      bar.window.participants(participants, guest.id());
-    }
+    bar.role(host != null ? dialogs.text("hostRole", participants.size())
+        : dialogs.text("guestRole", participants.get(Host.ID)));
+    bar.window.participants(participants, session().id());
   }
 
   private void endLocalCopy() {
@@ -780,6 +607,139 @@ public class RealtimePlugin extends Plugin {
     };
     action.putPropertyValue(PluginAction.Property.MENU, dialogs.text("menu"));
     return action;
+  }
+
+  /** What the host and a guest tell alike. */
+  private abstract class SessionEvents implements Session.Listener {
+    @Override
+    public void remoteApplied() {
+      modifiedFlag.remoteApplied();
+    }
+
+    @Override
+    public void arrived(int id, String name) {
+      names.put(id, name);
+      presence(dialogs.text("arrived", name));
+    }
+
+    @Override
+    public void departed(int id, String name, Bye reason) {
+      presence(dialogs.text("departed." + reason, name));
+    }
+
+    @Override
+    public void contentsRefused(List<RefusedContent> refused) {
+      showRefusals(refused);
+    }
+
+    @Override
+    public boolean modalWindowShown() {
+      return RealtimePlugin.this.modalWindowShown();
+    }
+
+    @Override
+    public void editedUnderModalWindow(Object object, int author) {
+      signal(SessionLog.Severity.INFO, dialogs.text("editedUnderWindow", dialogs.objectName(object), author(author)));
+    }
+
+    /**
+     * A warning if the window closed with OK, or if it can't be told: SH3D's edit windows are option panes. Their OK
+     * writes nothing to an object deleted meanwhile, no more than Cancel, which only the pane's value tells apart.
+     */
+    @Override
+    public void deletedUnderModalWindow(Object object, int author) {
+      JOptionPane pane = modalWindow == null ? null : find(modalWindow, JOptionPane.class);
+      Object value = pane == null ? JOptionPane.OK_OPTION : pane.getValue();
+      if (Integer.valueOf(JOptionPane.OK_OPTION).equals(value)) {
+        signal(SessionLog.Severity.WARNING,
+            dialogs.text("deletedUnderWindow", dialogs.objectName(object), author(author)));
+      } else {
+        log(SessionLog.Severity.INFO,
+            dialogs.text("deletedUnderCancelledWindow", dialogs.objectName(object), author(author)));
+      }
+    }
+  }
+
+  private final class HostEvents extends SessionEvents implements Host.Listener {
+    @Override
+    public void operationsRefused(int guest, int count) {
+      logRefusal(dialogs.text("operationsRefused", count, author(guest)));
+    }
+
+    @Override
+    public void contentRefused(int guest, ContentCheck.Refusal refusal) {
+      logRefusal(dialogs.text("guestContentRefused", author(guest), dialogs.describe(refusal)));
+    }
+  }
+
+  private final class GuestEvents extends SessionEvents implements Guest.Listener {
+    private final Arrival arrival;
+
+    GuestEvents(Arrival arrival) {
+      this.arrival = arrival;
+    }
+
+    @Override
+    public void joined(String hostFileName) {
+      if (progress != null) {
+        progress.dispose();
+        progress = null;
+        joined = true;
+        updateActions();
+        startLocalCopy(hostFileName);
+        startGuestSession(arrival);
+      }
+    }
+
+    @Override
+    public void closed(Bye reason) {
+      guest = null;
+      if (joined) {
+        joined = false;
+        String path = localCopy.path();
+        endLocalCopy();
+        String cause = dialogs.text("end." + reason);
+        log(SessionLog.Severity.WARNING, cause);
+        endSession();
+        updateActions();
+        dialogs.showMessage(window(), dialogs.text("sessionEnded", cause, path));
+      } else if (progress != null) {
+        abandon();
+        dialogs.showMessage(arrival.originWindow(), dialogs.text("arrivalLost", arrival.text()));
+      }
+    }
+
+    @Override
+    public void reconnecting(Bye cause) {
+      reconnectCause = cause;
+      localCopy.write();
+      log(SessionLog.Severity.WARNING, dialogs.text("reconnecting." + cause));
+      if (bar != null) {
+        bar.reconnecting(System.currentTimeMillis());
+      }
+    }
+
+    @Override
+    public void reconnected() {
+      if (bar != null) {
+        if (reconnectCause == Bye.DIVERGED) {
+          signal(SessionLog.Severity.WARNING, dialogs.text("resynchronized"));
+        } else {
+          signal(SessionLog.Severity.INFO, dialogs.text("reconnected"));
+        }
+        updateSession();
+      }
+    }
+
+    @Override
+    public void conflictLost(Object object, int author) {
+      signal(SessionLog.Severity.WARNING, dialogs.text("conflictLost", dialogs.objectName(object), author(author)));
+    }
+
+    @Override
+    public void duplicateRefused(Object object) {
+      log(SessionLog.Severity.INFO, dialogs.text("duplicateRefused", dialogs.objectName(object)));
+    }
   }
 
   /** A guest welcomed by the host, handed from the window that asked to join to the new window. */

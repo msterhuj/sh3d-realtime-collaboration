@@ -55,7 +55,7 @@ import sh3drealtime.sync.UndoOutcome;
  * The handshake runs on each connection's reader thread and touches nothing of the home; after it, apart from content
  * chunks, everything runs on the executor standing in for the EDT.
  */
-public final class Host {
+public final class Host implements Session {
   /** Bound of the frames accepted before authentication: HELLO and AUTH. */
   static final int HANDSHAKE_FRAME = 4 << 10;
   /** Handshakes in progress, from one address and in all, beyond which new connections are closed at once. */
@@ -70,20 +70,7 @@ public final class Host {
   /** Display names longer are cut. */
   static final int MAX_NAME = 100;
 
-  /** Called on the executor standing in for the EDT. */
-  public interface Listener extends SyncedHome.ModalWindows {
-    /** Operations of a guest changed the home. */
-    void remoteApplied();
-
-    /** A guest was welcomed as {@code name}, unique among the participants. */
-    void arrived(int id, String name);
-
-    /** A welcomed guest's link ended. */
-    void departed(int id, String name, Bye reason);
-
-    /** Own changes whose content was refused were taken back, never sent. */
-    void contentsRefused(List<RefusedContent> refused);
-
+  public interface Listener extends Session.Listener {
     /** {@code count} operations of guest {@code guest} were refused, in one batch. */
     void operationsRefused(int guest, int count);
 
@@ -170,7 +157,12 @@ public final class Host {
     return server.getLocalPort();
   }
 
-  /** Display names by participant id, the host's {@link #ID} first. */
+  @Override
+  public int id() {
+    return ID;
+  }
+
+  @Override
   public Map<Integer, String> participants() {
     Map<Integer, String> participants = new TreeMap<>();
     participants.put(ID, name);
@@ -214,12 +206,12 @@ public final class Host {
     synced.close();
   }
 
-  /** Before an undo or redo: sends the local changes, so that {@link #undone} sees its effects alone. */
+  @Override
   public void beforeUndo() {
     flush();
   }
 
-  /** After an undo or redo: keeps what this participant wrote last, sends it, and tells what was kept. */
+  @Override
   public UndoOutcome undone() {
     UndoOutcome outcome = synced.undone();
     flush();

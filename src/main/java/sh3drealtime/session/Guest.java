@@ -54,7 +54,7 @@ import sh3drealtime.sync.UndoOutcome;
  * home stays editable; its full state is merged with what was done meanwhile (ADR 0009). Everything but
  * {@link #join}, connecting and content chunks runs on the executor standing in for the EDT.
  */
-public final class Guest {
+public final class Guest implements Session {
   /** Bound of an arrival from connecting to the host's WELCOME, and of each reconnection attempt's connecting. */
   static final int JOIN_TIMEOUT_MS = 10_000;
   /** Delay before the second reconnection attempt, doubled for each next one up to {@link #MAX_RETRY_MS}. */
@@ -74,8 +74,8 @@ public final class Guest {
     }
   }
 
-  /** Called on the executor standing in for the EDT. None is called after {@link Guest#close}. */
-  public interface Listener extends SyncedHome.ModalWindows, SyncedHome.Conflicts {
+  /** None is called after {@link Guest#close}. */
+  public interface Listener extends Session.Listener, SyncedHome.Conflicts {
     /**
      * The full state is applied: the session starts. {@code hostFileName}, received from the network, is the name of
      * the host's file without folder nor extension, empty if never saved.
@@ -88,14 +88,6 @@ public final class Guest {
      */
     void closed(Bye reason);
 
-    /** Operations of others, a refusal or the full state changed the home. */
-    void remoteApplied();
-
-    /** Another guest arrived after {@link #joined}. */
-    void arrived(int id, String name);
-
-    /** Another guest's link ended, after {@link #joined}. */
-    void departed(int id, String name, Bye reason);
     /**
      * The link was lost after the arrival ({@link Bye#LOST}, {@link Bye#SLOW}) or the home diverged from the host's
      * ({@link Bye#DIVERGED}): reconnection attempts start now, for {@link #RECONNECT_WINDOW_MS} at most, while the home
@@ -108,9 +100,6 @@ public final class Guest {
      * undone.
      */
     void reconnected();
-
-    /** Own changes whose content this guest or the host refused were taken back. */
-    void contentsRefused(List<RefusedContent> refused);
   }
 
   private final UserPreferences preferences;
@@ -257,7 +246,7 @@ public final class Guest {
     }
   }
 
-  /** This guest's participant id, 0 until welcomed. */
+  @Override
   public int id() {
     return participantId;
   }
@@ -267,15 +256,13 @@ public final class Guest {
     return wallHeight;
   }
 
-  /** Display names by participant id, the host's {@link Host#ID} first. */
+  @Override
   public Map<Integer, String> participants() {
     return new TreeMap<>(participants);
   }
 
-  /**
-   * Before an undo or redo: sends the local changes, so that {@link #undone} sees its effects alone. While
-   * reconnecting, they are only taken as unacknowledged: the reconnection merges them.
-   */
+  /** While reconnecting, the local changes are only taken as unacknowledged: the reconnection merges them. */
+  @Override
   public void beforeUndo() {
     if (live) {
       flush();
@@ -287,7 +274,7 @@ public final class Guest {
     }
   }
 
-  /** After an undo or redo: keeps what this participant wrote last, sends it, and tells what was kept. */
+  @Override
   public UndoOutcome undone() {
     UndoOutcome outcome = synced.undone();
     flush();
