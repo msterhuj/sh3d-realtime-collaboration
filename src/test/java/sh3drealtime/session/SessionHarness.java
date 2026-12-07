@@ -28,6 +28,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -96,6 +97,19 @@ final class SessionHarness implements AutoCloseable {
     }
     harness.awaitCalm();
     return harness;
+  }
+
+  /** A content made of random bytes in a temporary file. */
+  static Content randomContent(String prefix, int seed) {
+    try {
+      Path file = Files.createTempFile(prefix, ".png");
+      byte[] bytes = new byte[500];
+      new Random(seed).nextBytes(bytes);
+      Files.write(file, bytes);
+      return new URLContent(file.toUri().toURL());
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
   }
 
   /** Opens an empty home protected by {@code password}, without guests. */

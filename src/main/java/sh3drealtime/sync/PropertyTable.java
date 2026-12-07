@@ -2,40 +2,58 @@ package sh3drealtime.sync;
 
 import com.eteks.sweethome3d.model.BackgroundImage;
 import com.eteks.sweethome3d.model.Baseboard;
+import com.eteks.sweethome3d.model.BoxBounds;
 import com.eteks.sweethome3d.model.Camera;
-import com.eteks.sweethome3d.model.CatalogPieceOfFurniture;
 import com.eteks.sweethome3d.model.CatalogTexture;
 import com.eteks.sweethome3d.model.CollectionListener;
 import com.eteks.sweethome3d.model.Compass;
 import com.eteks.sweethome3d.model.Content;
 import com.eteks.sweethome3d.model.DimensionLine;
+import com.eteks.sweethome3d.model.DoorOrWindow;
 import com.eteks.sweethome3d.model.Home;
+import com.eteks.sweethome3d.model.HomeDoorOrWindow;
 import com.eteks.sweethome3d.model.HomeEnvironment;
+import com.eteks.sweethome3d.model.HomeLight;
+import com.eteks.sweethome3d.model.HomeMaterial;
 import com.eteks.sweethome3d.model.HomeObject;
 import com.eteks.sweethome3d.model.HomePieceOfFurniture;
 import com.eteks.sweethome3d.model.HomePrint;
+import com.eteks.sweethome3d.model.HomeShelfUnit;
 import com.eteks.sweethome3d.model.HomeTexture;
 import com.eteks.sweethome3d.model.Label;
 import com.eteks.sweethome3d.model.Level;
+import com.eteks.sweethome3d.model.Light;
+import com.eteks.sweethome3d.model.LightSource;
 import com.eteks.sweethome3d.model.ObserverCamera;
+import com.eteks.sweethome3d.model.PieceOfFurniture;
 import com.eteks.sweethome3d.model.Polyline;
 import com.eteks.sweethome3d.model.Room;
+import com.eteks.sweethome3d.model.Sash;
+import com.eteks.sweethome3d.model.ShelfUnit;
 import com.eteks.sweethome3d.model.TextStyle;
 import com.eteks.sweethome3d.model.TextureImage;
+import com.eteks.sweethome3d.model.Transformation;
 import com.eteks.sweethome3d.model.UserPreferences;
 import com.eteks.sweethome3d.model.Wall;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.lang.reflect.Array;
+import java.lang.reflect.Proxy;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.SortedMap;
 import java.util.TreeMap;
 import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import sh3drealtime.content.SharedContent;
 
 /**
@@ -120,7 +138,7 @@ final class PropertyTable {
             property("backgroundImage", Type.BACKGROUND_IMAGE, Level::getBackgroundImage, Level::setBackgroundImage)),
         group("viewable", property("viewable", Type.BOOLEAN, Level::isViewable, Level::setViewable))) {
       @Override
-      HomeObject create(String id, Object[] creation, UserPreferences preferences) {
+      HomeObject create(String id, Object[] creation, Object[][] groups, UserPreferences preferences) {
         return new Level(id, (String) creation[0], (Float) creation[1], (Float) creation[2], (Float) creation[3]);
       }
 
@@ -186,7 +204,7 @@ final class PropertyTable {
         group("topColor", property("topColor", Type.NULLABLE_INT, Wall::getTopColor, Wall::setTopColor)),
         group("level", property("level", Type.LEVEL, Wall::getLevel, Wall::setLevel))) {
       @Override
-      HomeObject create(String id, Object[] creation, UserPreferences preferences) {
+      HomeObject create(String id, Object[] creation, Object[][] groups, UserPreferences preferences) {
         Float height = (Float) creation[5];
         return new Wall(id, (Float) creation[0], (Float) creation[1], (Float) creation[2], (Float) creation[3],
             (Float) creation[4], height == null ? 0 : height);
@@ -246,7 +264,7 @@ final class PropertyTable {
         group("ceilingFlat", property("ceilingFlat", Type.BOOLEAN, Room::isCeilingFlat, Room::setCeilingFlat)),
         group("level", property("level", Type.LEVEL, Room::getLevel, Room::setLevel))) {
       @Override
-      HomeObject create(String id, Object[] creation, UserPreferences preferences) {
+      HomeObject create(String id, Object[] creation, Object[][] groups, UserPreferences preferences) {
         return new Room(id, (float[][]) creation[0]);
       }
 
@@ -303,7 +321,7 @@ final class PropertyTable {
             property("elevation", Type.FLOAT, Polyline::getElevation, Polyline::setElevation)),
         group("level", property("level", Type.LEVEL, Polyline::getLevel, Polyline::setLevel))) {
       @Override
-      HomeObject create(String id, Object[] creation, UserPreferences preferences) {
+      HomeObject create(String id, Object[] creation, Object[][] groups, UserPreferences preferences) {
         return new Polyline(id, (float[][]) creation[0]);
       }
 
@@ -357,7 +375,7 @@ final class PropertyTable {
             property("visibleIn3D", Type.BOOLEAN, DimensionLine::isVisibleIn3D, DimensionLine::setVisibleIn3D)),
         group("level", property("level", Type.LEVEL, DimensionLine::getLevel, DimensionLine::setLevel))) {
       @Override
-      HomeObject create(String id, Object[] creation, UserPreferences preferences) {
+      HomeObject create(String id, Object[] creation, Object[][] groups, UserPreferences preferences) {
         return new DimensionLine(id, (Float) creation[0], (Float) creation[1], (Float) creation[2],
             (Float) creation[3], (Float) creation[4], (Float) creation[5], (Float) creation[6]);
       }
@@ -403,7 +421,7 @@ final class PropertyTable {
         group("pitch", property("pitch", Type.NULLABLE_FLOAT, Label::getPitch, Label::setPitch)),
         group("level", property("level", Type.LEVEL, Label::getLevel, Label::setLevel))) {
       @Override
-      HomeObject create(String id, Object[] creation, UserPreferences preferences) {
+      HomeObject create(String id, Object[] creation, Object[][] groups, UserPreferences preferences) {
         return new Label(id, (String) creation[0], (Float) creation[1], (Float) creation[2]);
       }
 
@@ -430,35 +448,7 @@ final class PropertyTable {
         return () -> home.removeLabelsListener(labelsListener);
       }
     },
-    PIECE_OF_FURNITURE(HomePieceOfFurniture.class,
-        new Property[] {
-            property("catalogId", Type.STRING, HomePieceOfFurniture::getCatalogId, null),
-            property("icon", Type.CONTENT,
-                (HomePieceOfFurniture piece) -> SharedContent.of(piece.getIcon(), piece.getCatalogId()), null),
-            property("model", Type.CONTENT,
-                (HomePieceOfFurniture piece) -> SharedContent.of(piece.getModel(), piece.getCatalogId()), null)},
-        group("level", property("level", Type.LEVEL, HomePieceOfFurniture::getLevel, HomePieceOfFurniture::setLevel)),
-        group("position",
-            property("x", Type.FLOAT, HomePieceOfFurniture::getX, HomePieceOfFurniture::setX),
-            property("y", Type.FLOAT, HomePieceOfFurniture::getY, HomePieceOfFurniture::setY),
-            property("angle", Type.FLOAT, HomePieceOfFurniture::getAngle, HomePieceOfFurniture::setAngle))) {
-      @Override
-      HomeObject create(String id, Object[] creation, UserPreferences preferences) {
-        String catalogId = (String) creation[0];
-        Content icon = SharedContent.content(creation[1]);
-        Content model = SharedContent.content(creation[2]);
-        CatalogPieceOfFurniture catalogPiece = catalogId == null
-            ? null : preferences.getFurnitureCatalog().getPieceOfFurnitureWithId(catalogId);
-        // ponytail: a piece missing from the local catalog gets a placeholder name and size until the furniture
-        // groups carry them.
-        HomePieceOfFurniture piece = new HomePieceOfFurniture(id, catalogPiece != null ? catalogPiece
-            : new CatalogPieceOfFurniture(catalogId, "", null, icon, model, 100, 100, 100, 0, true, null, null, true,
-                null, null));
-        piece.setIcon(icon);
-        piece.setModel(model);
-        return piece;
-      }
-
+    PIECE_OF_FURNITURE(null, HomePieceOfFurniture.class, PieceOfFurniture.class, HomePieceOfFurniture::new) {
       @Override
       List<HomePieceOfFurniture> objects(Home home) {
         return home.getFurniture();
@@ -480,9 +470,43 @@ final class PropertyTable {
         home.addFurnitureListener(furnitureListener);
         return () -> home.removeFurnitureListener(furnitureListener);
       }
-    };
+    },
+    DOOR_OR_WINDOW(PIECE_OF_FURNITURE, HomeDoorOrWindow.class, DoorOrWindow.class,
+        (id, piece) -> new HomeDoorOrWindow(id, (DoorOrWindow) piece),
+        group("wallInsertion",
+            property("wallThickness", Type.FLOAT, HomeDoorOrWindow::getWallThickness, HomeDoorOrWindow::setWallThickness),
+            property("wallDistance", Type.FLOAT, HomeDoorOrWindow::getWallDistance, HomeDoorOrWindow::setWallDistance),
+            property("wallWidth", Type.FLOAT, HomeDoorOrWindow::getWallWidth, HomeDoorOrWindow::setWallWidth),
+            property("wallLeft", Type.FLOAT, HomeDoorOrWindow::getWallLeft, HomeDoorOrWindow::setWallLeft),
+            property("wallHeight", Type.FLOAT, HomeDoorOrWindow::getWallHeight, HomeDoorOrWindow::setWallHeight),
+            property("wallTop", Type.FLOAT, HomeDoorOrWindow::getWallTop, HomeDoorOrWindow::setWallTop)),
+        group("sashes", property("sashes", Type.SASHES, HomeDoorOrWindow::getSashes, HomeDoorOrWindow::setSashes)),
+        group("cutOutShape",
+            property("cutOutShape", Type.STRING, HomeDoorOrWindow::getCutOutShape, HomeDoorOrWindow::setCutOutShape)),
+        group("wallCutOutOnBothSides", property("wallCutOutOnBothSides", Type.BOOLEAN,
+            HomeDoorOrWindow::isWallCutOutOnBothSides, HomeDoorOrWindow::setWallCutOutOnBothSides)),
+        group("widthDepthDeformable", property("widthDepthDeformable", Type.BOOLEAN,
+            HomeDoorOrWindow::isWidthDepthDeformable, HomeDoorOrWindow::setWidthDepthDeformable)),
+        resetByOthers("boundToWall",
+            property("boundToWall", Type.BOOLEAN, HomeDoorOrWindow::isBoundToWall, HomeDoorOrWindow::setBoundToWall))),
+    LIGHT(PIECE_OF_FURNITURE, HomeLight.class, Light.class, (id, piece) -> new HomeLight(id, (Light) piece),
+        group("power", property("power", Type.FLOAT, HomeLight::getPower, HomeLight::setPower)),
+        group("lightSources",
+            property("lightSources", Type.LIGHT_SOURCES, HomeLight::getLightSources, HomeLight::setLightSources)),
+        group("lightSourceMaterialNames", property("lightSourceMaterialNames", Type.STRINGS,
+            HomeLight::getLightSourceMaterialNames, HomeLight::setLightSourceMaterialNames))),
+    SHELF_UNIT(PIECE_OF_FURNITURE, HomeShelfUnit.class, ShelfUnit.class,
+        (id, piece) -> new HomeShelfUnit(id, (ShelfUnit) piece),
+        group("shelves",
+            property("shelfElevations", Type.FLOATS, HomeShelfUnit::getShelfElevations, HomeShelfUnit::setShelfElevations),
+            property("shelfBoxes", Type.BOXES, HomeShelfUnit::getShelfBoxes, HomeShelfUnit::setShelfBoxes)));
 
     final Class<?> type;
+    /** The kind whose home collection holds this kind's objects, and gives their index: furniture for its subclasses. */
+    final Kind collection;
+    /** Furniture only: the interface of the piece its constructor takes, and that constructor. */
+    private final Class<?> piece;
+    private final BiFunction<String, PieceOfFurniture, HomePieceOfFurniture> constructor;
     /**
      * A fixed kind has one object per home, never created nor deleted, whose id is the kind's name. The home has no
      * global listener: fixed objects are compared at every collection instead.
@@ -499,11 +523,25 @@ final class PropertyTable {
       this(type, false, creation, groups);
     }
 
+    /** Furniture: {@code collection} null for the furniture itself; {@code groups} follow the furniture's. */
+    Kind(Kind collection, Class<?> type, Class<? extends PieceOfFurniture> piece,
+        BiFunction<String, PieceOfFurniture, HomePieceOfFurniture> constructor, Group... groups) {
+      this(collection, type, false, furnitureCreation(), furnitureGroups(groups), piece, constructor);
+    }
+
     Kind(Class<?> type, boolean fixed, Property[] creation, Group... groups) {
+      this(null, type, fixed, creation, groups, null, null);
+    }
+
+    private Kind(Kind collection, Class<?> type, boolean fixed, Property[] creation, Group[] groups, Class<?> piece,
+        BiFunction<String, PieceOfFurniture, HomePieceOfFurniture> constructor) {
+      this.collection = collection == null ? this : collection;
       this.type = type;
       this.fixed = fixed;
       this.creation = creation;
       this.groups = Arrays.asList(groups);
+      this.piece = piece;
+      this.constructor = constructor;
     }
 
     /** The object of a fixed kind in {@code home}. */
@@ -511,9 +549,32 @@ final class PropertyTable {
       throw new UnsupportedOperationException(name());
     }
 
-    /** Builds an object from its creation fields, before any group is applied. */
-    HomeObject create(String id, Object[] creation, UserPreferences preferences) {
-      throw new UnsupportedOperationException(name());
+    /**
+     * Builds an object from its creation fields, before its groups are written.
+     *
+     * @param groups the model values of its groups, which a piece of furniture is also built with: those of a group
+     *     its condition excludes can only be set by its constructor
+     */
+    HomeObject create(String id, Object[] creation, Object[][] groups, UserPreferences preferences) {
+      if (constructor == null) {
+        throw new UnsupportedOperationException(name());
+      }
+      Map<String, Object> values = new HashMap<>();
+      for (int i = 0; i < creation.length; i++) {
+        values.put(this.creation[i].name, creation[i]);
+      }
+      for (int g = 0; g < groups.length; g++) {
+        for (int i = 0; i < groups[g].length; i++) {
+          values.put(this.groups.get(g).properties[i].name, groups[g][i]);
+        }
+      }
+      HomePieceOfFurniture object = constructor.apply(id, pieceOfFurniture(piece, values));
+      for (int i = 0; i < creation.length; i++) {
+        if (this.creation[i].setter != null) {
+          this.creation[i].setter.accept(object, creation[i]);
+        }
+      }
+      return object;
     }
 
     /** The objects of this kind in the home, in collection order. */
@@ -553,9 +614,18 @@ final class PropertyTable {
   static final class Group {
     final String name;
     final Property[] properties;
+    /** Whether the object accepts the group's setters; when it does not, they are skipped. */
+    private final Predicate<Object> condition;
+    /**
+     * SH3D resets it without event when another group is written: it is written again with its latest value after
+     * the object's other groups.
+     */
+    final boolean resetByOthers;
 
-    Group(String name, Property[] properties) {
+    Group(String name, Predicate<Object> condition, boolean resetByOthers, Property[] properties) {
       this.name = name;
+      this.condition = condition;
+      this.resetByOthers = resetByOthers;
       this.properties = properties;
     }
 
@@ -574,6 +644,9 @@ final class PropertyTable {
     }
 
     void write(Object object, Object[] model) {
+      if (!condition.test(object)) {
+        return;
+      }
       for (int i = 0; i < properties.length; i++) {
         if (model[i] != IGNORED) {
           properties[i].setter.accept(object, model[i]);
@@ -610,9 +683,9 @@ final class PropertyTable {
 
   /**
    * How a property travels. Its wire value, also the compared and fingerprinted one, is the model value itself for
-   * plain types, a {@link SharedContent} for a content, an id for a level or a wall, a name for a wall pattern, and
-   * the array of its fields' wire values for a value object, so that the contents it holds are found and resolved like
-   * any other.
+   * plain types, a {@link SharedContent} for a content, an id for a level or a wall, a name for a wall pattern, the
+   * array of its fields' wire values for a value object, and of its elements' for an array, so that the contents it
+   * holds are found and resolved like any other.
    */
   enum Type {
     FLOAT {
@@ -646,6 +719,23 @@ final class PropertyTable {
       @Override
       Object read(DataInputStream in) throws IOException {
         return in.readLong();
+      }
+    },
+    /** A nullable {@link BigDecimal}, written as its string. */
+    DECIMAL {
+      @Override
+      void write(DataOutputStream out, Object value) throws IOException {
+        writeString(out, value == null ? null : value.toString());
+      }
+
+      @Override
+      Object read(DataInputStream in) throws IOException {
+        String value = readString(in);
+        try {
+          return value == null ? null : new BigDecimal(value);
+        } catch (NumberFormatException e) {
+          throw new IOException("Invalid decimal " + value, e);
+        }
       }
     },
     BOOLEAN {
@@ -699,6 +789,21 @@ final class PropertyTable {
       @Override
       Object read(DataInputStream in) throws IOException {
         return in.readBoolean() ? (Object) in.readInt() : null;
+      }
+    },
+    /** Nullable. */
+    NULLABLE_LONG {
+      @Override
+      void write(DataOutputStream out, Object value) throws IOException {
+        out.writeBoolean(value != null);
+        if (value != null) {
+          out.writeLong((Long) value);
+        }
+      }
+
+      @Override
+      Object read(DataInputStream in) throws IOException {
+        return in.readBoolean() ? (Object) in.readLong() : null;
       }
     },
     /** Points of a room or a polyline, each [x, y]. */
@@ -1042,6 +1147,77 @@ final class PropertyTable {
         return cameras;
       }
     },
+    MATERIAL(STRING, STRING, NULLABLE_INT, TEXTURE, NULLABLE_FLOAT) {
+      @Override
+      Object[] fields(Object model) {
+        HomeMaterial material = (HomeMaterial) model;
+        return new Object[] {material.getName(), material.getKey(), material.getColor(),
+            TEXTURE.wire(material.getTexture()), material.getShininess()};
+      }
+
+      @Override
+      Object build(Home home, Object[] f) throws UnknownReference {
+        return new HomeMaterial((String) f[0], (String) f[1], (Integer) f[2], (HomeTexture) TEXTURE.model(home, f[3]),
+            (Float) f[4]);
+      }
+    },
+    SASH(FLOAT, FLOAT, FLOAT, FLOAT, FLOAT) {
+      @Override
+      Object[] fields(Object model) {
+        Sash sash = (Sash) model;
+        return new Object[] {sash.getXAxis(), sash.getYAxis(), sash.getWidth(), sash.getStartAngle(),
+            sash.getEndAngle()};
+      }
+
+      @Override
+      Object build(Home home, Object[] f) {
+        return new Sash((Float) f[0], (Float) f[1], (Float) f[2], (Float) f[3], (Float) f[4]);
+      }
+    },
+    LIGHT_SOURCE(FLOAT, FLOAT, FLOAT, INT, NULLABLE_FLOAT) {
+      @Override
+      Object[] fields(Object model) {
+        LightSource source = (LightSource) model;
+        return new Object[] {source.getX(), source.getY(), source.getZ(), source.getColor(), source.getDiameter()};
+      }
+
+      @Override
+      Object build(Home home, Object[] f) {
+        return new LightSource((Float) f[0], (Float) f[1], (Float) f[2], (Integer) f[3], (Float) f[4]);
+      }
+    },
+    BOX(FLOAT, FLOAT, FLOAT, FLOAT, FLOAT, FLOAT) {
+      @Override
+      Object[] fields(Object model) {
+        BoxBounds box = (BoxBounds) model;
+        return new Object[] {box.getXLower(), box.getYLower(), box.getZLower(), box.getXUpper(), box.getYUpper(),
+            box.getZUpper()};
+      }
+
+      @Override
+      Object build(Home home, Object[] f) {
+        return new BoxBounds((Float) f[0], (Float) f[1], (Float) f[2], (Float) f[3], (Float) f[4], (Float) f[5]);
+      }
+    },
+    FLOAT_MATRIX(FLOATS, float[][].class),
+    TRANSFORMATION(STRING, FLOAT_MATRIX) {
+      @Override
+      Object[] fields(Object model) {
+        Transformation transformation = (Transformation) model;
+        return new Object[] {transformation.getName(), FLOAT_MATRIX.wire(transformation.getMatrix())};
+      }
+
+      @Override
+      Object build(Home home, Object[] f) throws UnknownReference {
+        return new Transformation((String) f[0], (float[][]) FLOAT_MATRIX.model(home, f[1]));
+      }
+    },
+    STRINGS(STRING, String[].class),
+    MATERIALS(MATERIAL, HomeMaterial[].class),
+    SASHES(SASH, Sash[].class),
+    LIGHT_SOURCES(LIGHT_SOURCE, LightSource[].class),
+    BOXES(BOX, BoxBounds[].class),
+    TRANSFORMATIONS(TRANSFORMATION, Transformation[].class),
     /** A custom property: a String, a {@link SharedContent}, or null when absent. */
     CUSTOM {
       @Override
@@ -1062,16 +1238,43 @@ final class PropertyTable {
 
     /** The types of a value object's fields; empty for other types. */
     private final Type[] fields;
+    /** Arrays only: the type of their elements, and their element class. */
+    private final Type element;
+    private final Class<?> component;
 
     Type(Type... fields) {
       this.fields = fields;
+      this.element = null;
+      this.component = null;
+    }
+
+    /** A nullable array, whose wire value is the array of its elements' wire values. */
+    Type(Type element, Class<?> arrayClass) {
+      this.fields = new Type[0];
+      this.element = element;
+      this.component = arrayClass.getComponentType();
     }
 
     Object wire(Object model) {
+      if (element != null && model != null) {
+        Object[] wire = new Object[Array.getLength(model)];
+        for (int i = 0; i < wire.length; i++) {
+          wire[i] = element.wire(Array.get(model, i));
+        }
+        return wire;
+      }
       return fields.length == 0 || model == null ? model : fields(model);
     }
 
     Object model(Home home, Object wire) throws UnknownReference {
+      if (element != null && wire != null) {
+        Object[] elements = (Object[]) wire;
+        Object model = Array.newInstance(component, elements.length);
+        for (int i = 0; i < elements.length; i++) {
+          Array.set(model, i, element.model(home, elements[i]));
+        }
+        return model;
+      }
       return fields.length == 0 || wire == null ? wire : build(home, (Object[]) wire);
     }
 
@@ -1080,8 +1283,16 @@ final class PropertyTable {
       return model(home, wire);
     }
 
-    /** Value objects: nullable, then each field. */
+    /** Value objects: nullable, then each field. Arrays: their length, -1 for null, then each element. */
     void write(DataOutputStream out, Object value) throws IOException {
+      if (element != null) {
+        Object[] elements = (Object[]) value;
+        out.writeInt(elements == null ? -1 : elements.length);
+        for (int i = 0; elements != null && i < elements.length; i++) {
+          element.write(out, elements[i]);
+        }
+        return;
+      }
       out.writeBoolean(value != null);
       for (int i = 0; value != null && i < fields.length; i++) {
         fields[i].write(out, ((Object[]) value)[i]);
@@ -1089,6 +1300,14 @@ final class PropertyTable {
     }
 
     Object read(DataInputStream in) throws IOException {
+      if (element != null) {
+        int count = readCount(in);
+        Object[] elements = count < 0 ? null : new Object[count];
+        for (int i = 0; i < count; i++) {
+          elements[i] = element.read(in);
+        }
+        return elements;
+      }
       if (!in.readBoolean()) {
         return null;
       }
@@ -1145,8 +1364,9 @@ final class PropertyTable {
         && !key.startsWith(PLUGIN_KEY_PREFIX);
   }
 
+  /** A content's getter gives a {@link SharedContent} while its setter takes the content: their types differ. */
   @SuppressWarnings("unchecked")
-  private static <T, V> Property property(String name, Type type, Function<T, V> getter, BiConsumer<T, V> setter) {
+  private static <T, V, M> Property property(String name, Type type, Function<T, V> getter, BiConsumer<T, M> setter) {
     return new Property(name, type, (Function<Object, Object>) getter, (BiConsumer<Object, Object>) setter);
   }
 
@@ -1156,7 +1376,132 @@ final class PropertyTable {
   }
 
   private static Group group(String name, Property... properties) {
-    return new Group(name, properties);
+    return new Group(name, object -> true, false, properties);
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Group group(Predicate<HomePieceOfFurniture> condition, String name, Property... properties) {
+    return new Group(name, (Predicate<Object>) (Predicate<?>) condition, false, properties);
+  }
+
+  private static Group resetByOthers(String name, Property... properties) {
+    return new Group(name, object -> true, true, properties);
+  }
+
+  private static Property[] furnitureCreation() {
+    return new Property[] {
+        property("doorOrWindow", Type.BOOLEAN, HomePieceOfFurniture::isDoorOrWindow, null),
+        property("resizable", Type.BOOLEAN, HomePieceOfFurniture::isResizable, null),
+        property("deformable", Type.BOOLEAN, HomePieceOfFurniture::isDeformable, null),
+        property("texturable", Type.BOOLEAN, HomePieceOfFurniture::isTexturable, null),
+        property("horizontallyRotatable", Type.BOOLEAN, HomePieceOfFurniture::isHorizontallyRotatable, null),
+        property("dropOnTopElevation", Type.FLOAT, HomePieceOfFurniture::getDropOnTopElevation, null),
+        property("modelCenteredAtOrigin", Type.BOOLEAN, HomePieceOfFurniture::isModelCenteredAtOrigin,
+            HomePieceOfFurniture::setModelCenteredAtOrigin),
+        property("modelSize", Type.NULLABLE_LONG, HomePieceOfFurniture::getModelSize, null)};
+  }
+
+  /** The groups of every piece of furniture, then {@code more}. */
+  private static Group[] furnitureGroups(Group... more) {
+    List<Group> groups = new ArrayList<>(Arrays.asList(
+        group("level", property("level", Type.LEVEL, HomePieceOfFurniture::getLevel, HomePieceOfFurniture::setLevel)),
+        group("catalogId",
+            property("catalogId", Type.STRING, HomePieceOfFurniture::getCatalogId, HomePieceOfFurniture::setCatalogId)),
+        group("name", property("name", Type.STRING, HomePieceOfFurniture::getName, HomePieceOfFurniture::setName)),
+        group("nameVisible", property("nameVisible", Type.BOOLEAN, HomePieceOfFurniture::isNameVisible,
+            HomePieceOfFurniture::setNameVisible)),
+        group("namePosition",
+            property("nameXOffset", Type.FLOAT, HomePieceOfFurniture::getNameXOffset,
+                HomePieceOfFurniture::setNameXOffset),
+            property("nameYOffset", Type.FLOAT, HomePieceOfFurniture::getNameYOffset,
+                HomePieceOfFurniture::setNameYOffset)),
+        group("nameStyle", property("nameStyle", Type.TEXT_STYLE, HomePieceOfFurniture::getNameStyle,
+            HomePieceOfFurniture::setNameStyle)),
+        group("nameAngle",
+            property("nameAngle", Type.FLOAT, HomePieceOfFurniture::getNameAngle, HomePieceOfFurniture::setNameAngle)),
+        group("description", property("description", Type.STRING, HomePieceOfFurniture::getDescription,
+            HomePieceOfFurniture::setDescription)),
+        group("information", property("information", Type.STRING, HomePieceOfFurniture::getInformation,
+            HomePieceOfFurniture::setInformation)),
+        group("creator",
+            property("creator", Type.STRING, HomePieceOfFurniture::getCreator, HomePieceOfFurniture::setCreator)),
+        group("license",
+            property("license", Type.STRING, HomePieceOfFurniture::getLicense, HomePieceOfFurniture::setLicense)),
+        group("icon", property("icon", Type.CONTENT,
+            (HomePieceOfFurniture piece) -> SharedContent.of(piece.getIcon(), piece.getCatalogId()),
+            HomePieceOfFurniture::setIcon)),
+        group("planIcon", property("planIcon", Type.CONTENT,
+            (HomePieceOfFurniture piece) -> SharedContent.of(piece.getPlanIcon(), piece.getCatalogId()),
+            HomePieceOfFurniture::setPlanIcon)),
+        group("model",
+            property("model", Type.CONTENT,
+                (HomePieceOfFurniture piece) -> SharedContent.of(piece.getModel(), piece.getCatalogId()),
+                HomePieceOfFurniture::setModel),
+            property("modelRotation", Type.FLOAT_MATRIX, HomePieceOfFurniture::getModelRotation,
+                HomePieceOfFurniture::setModelRotation)),
+        group("modelFlags",
+            property("modelFlags", Type.INT, HomePieceOfFurniture::getModelFlags, HomePieceOfFurniture::setModelFlags)),
+        group(HomePieceOfFurniture::isResizable, "size",
+            property("width", Type.FLOAT, HomePieceOfFurniture::getWidth, HomePieceOfFurniture::setWidth),
+            property("depth", Type.FLOAT, HomePieceOfFurniture::getDepth, HomePieceOfFurniture::setDepth),
+            property("height", Type.FLOAT, HomePieceOfFurniture::getHeight, HomePieceOfFurniture::setHeight)),
+        group(HomePieceOfFurniture::isResizable, "modelMirrored", property("modelMirrored", Type.BOOLEAN,
+            HomePieceOfFurniture::isModelMirrored, HomePieceOfFurniture::setModelMirrored)),
+        group(HomePieceOfFurniture::isHorizontallyRotatable, "tilt",
+            property("pitch", Type.FLOAT, HomePieceOfFurniture::getPitch, HomePieceOfFurniture::setPitch),
+            property("roll", Type.FLOAT, HomePieceOfFurniture::getRoll, HomePieceOfFurniture::setRoll)),
+        group("position",
+            property("x", Type.FLOAT, HomePieceOfFurniture::getX, HomePieceOfFurniture::setX),
+            property("y", Type.FLOAT, HomePieceOfFurniture::getY, HomePieceOfFurniture::setY),
+            property("angle", Type.FLOAT, HomePieceOfFurniture::getAngle, HomePieceOfFurniture::setAngle)),
+        group("elevation",
+            property("elevation", Type.FLOAT, HomePieceOfFurniture::getElevation, HomePieceOfFurniture::setElevation)),
+        // After size, model, mirror and tilt, from which SH3D's plan controller computes it on the receiver too.
+        group("sizeInPlan",
+            property("widthInPlan", Type.FLOAT, HomePieceOfFurniture::getWidthInPlan,
+                HomePieceOfFurniture::setWidthInPlan),
+            property("depthInPlan", Type.FLOAT, HomePieceOfFurniture::getDepthInPlan,
+                HomePieceOfFurniture::setDepthInPlan),
+            property("heightInPlan", Type.FLOAT, HomePieceOfFurniture::getHeightInPlan,
+                HomePieceOfFurniture::setHeightInPlan)),
+        group(HomePieceOfFurniture::isTexturable, "appearance",
+            property("color", Type.NULLABLE_INT, HomePieceOfFurniture::getColor, HomePieceOfFurniture::setColor),
+            property("texture", Type.TEXTURE, HomePieceOfFurniture::getTexture, HomePieceOfFurniture::setTexture),
+            property("modelMaterials", Type.MATERIALS, HomePieceOfFurniture::getModelMaterials,
+                HomePieceOfFurniture::setModelMaterials)),
+        group(HomePieceOfFurniture::isTexturable, "shininess",
+            property("shininess", Type.NULLABLE_FLOAT, HomePieceOfFurniture::getShininess, HomePieceOfFurniture::setShininess)),
+        group("modelTransformations", property("modelTransformations", Type.TRANSFORMATIONS,
+            HomePieceOfFurniture::getModelTransformations, HomePieceOfFurniture::setModelTransformations)),
+        group("staircaseCutOutShape", property("staircaseCutOutShape", Type.STRING,
+            HomePieceOfFurniture::getStaircaseCutOutShape, HomePieceOfFurniture::setStaircaseCutOutShape)),
+        group("visible",
+            property("visible", Type.BOOLEAN, HomePieceOfFurniture::isVisible, HomePieceOfFurniture::setVisible)),
+        group("movable",
+            property("movable", Type.BOOLEAN, HomePieceOfFurniture::isMovable, HomePieceOfFurniture::setMovable)),
+        group("price",
+            property("price", Type.DECIMAL, HomePieceOfFurniture::getPrice, HomePieceOfFurniture::setPrice)),
+        group("valueAddedTaxPercentage", property("valueAddedTaxPercentage", Type.DECIMAL,
+            HomePieceOfFurniture::getValueAddedTaxPercentage, HomePieceOfFurniture::setValueAddedTaxPercentage)),
+        group("currency",
+            property("currency", Type.STRING, HomePieceOfFurniture::getCurrency, HomePieceOfFurniture::setCurrency))));
+    groups.addAll(Arrays.asList(more));
+    return groups.toArray(new Group[0]);
+  }
+
+  /**
+   * The piece of furniture SH3D's constructors take: each getter gives the value of the creation field or group
+   * property of the same name, or the zero of its type.
+   */
+  private static PieceOfFurniture pieceOfFurniture(Class<?> type, Map<String, Object> values) {
+    return (PieceOfFurniture) Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type},
+        (proxy, method, args) -> {
+          String name = method.getName().replaceFirst("^(get|is)", "");
+          Object value = values.get(Character.toLowerCase(name.charAt(0)) + name.substring(1));
+          Class<?> returned = method.getReturnType();
+          return value != null || !returned.isPrimitive()
+              ? value : Array.get(Array.newInstance(returned, 1), 0);
+        });
   }
 
   private static Object[] read(Property[] properties, Object object) {
