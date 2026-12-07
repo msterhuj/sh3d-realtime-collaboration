@@ -22,6 +22,8 @@ final class Protocol {
   static final int OPS = 4;
   /** Host → all: seq, origin participant, opId, operations. */
   static final int BATCH = 5;
+  /** Host → sender, before the batch acknowledging the same opId: opId, authoritative state of what was refused. */
+  static final int REFUSAL = 6;
 
   static final int HOST_ID = 0;
 
