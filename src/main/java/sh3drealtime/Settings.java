@@ -23,6 +23,8 @@ final class Settings {
   int port;
   /** Most recent first. */
   final List<String> addresses = new ArrayList<>();
+  /** Typed in a dialog for one session, never saved; empty for none. */
+  String password = "";
 
   private Settings(File file) {
     this.file = file;

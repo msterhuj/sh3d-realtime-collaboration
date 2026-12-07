@@ -29,14 +29,17 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
+import javax.swing.JPasswordField;
 import javax.swing.JSpinner;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SpinnerNumberModel;
+import sh3drealtime.session.Version;
 
 /** The session dialogs, in the language of Sweet Home 3D: French, else English. */
 final class Dialogs {
   private static final Logger LOGGER = Logger.getLogger(Dialogs.class.getName());
+  static final String RELEASES = "https://github.com/msterhuj/sweet-home-3d-realtime/releases";
 
   private final UserPreferences preferences;
 
@@ -52,30 +55,38 @@ final class Dialogs {
     return MessageFormat.format(bundle.getString(key), arguments);
   }
 
-  /** Edits the name and port of {@code settings}; false if cancelled. */
+  /** Edits the name, port and password of {@code settings}; false if cancelled. */
   boolean askOpen(Component parent, Settings settings, String error) {
     JTextField name = new JTextField(settings.name, 20);
     JSpinner port = new JSpinner(new SpinnerNumberModel(settings.port, 1, 65535, 1));
     port.setEditor(new JSpinner.NumberEditor(port, "#"));
-    if (!ask(parent, text("openTitle"), error, text("name"), name, text("port"), port)) {
+    JPasswordField password = new JPasswordField(settings.password, 20);
+    if (!ask(parent, text("openTitle"), error, text("name"), name, text("port"), port, text("password"), password)) {
       return false;
     }
     settings.name = name.getText().trim();
     settings.port = (Integer) port.getValue();
+    settings.password = new String(password.getPassword());
     return true;
   }
 
-  /** Edits the name of {@code settings} and returns the typed address, prefilled with {@code address}; null if cancelled. */
+  /**
+   * Edits the name and password of {@code settings} and returns the typed address, prefilled with {@code address};
+   * null if cancelled.
+   */
   String askJoin(Component parent, Settings settings, String address, String error) {
     JTextField name = new JTextField(settings.name, 20);
     JComboBox<String> addresses = new JComboBox<>(settings.addresses.toArray(new String[0]));
     addresses.setEditable(true);
     addresses.setSelectedItem(address != null ? address : settings.addresses.isEmpty() ? "" : settings.addresses.get(0));
-    while (ask(parent, text("joinTitle"), error, text("name"), name, text("address"), addresses)) {
+    JPasswordField password = new JPasswordField(settings.password, 20);
+    while (ask(parent, text("joinTitle"), error, text("name"), name, text("address"), addresses, text("password"),
+        password)) {
       String typed = String.valueOf(addresses.getEditor().getItem()).trim();
       try {
         parseAddress(typed);
         settings.name = name.getText().trim();
+        settings.password = new String(password.getPassword());
         return typed;
       } catch (IllegalArgumentException e) {
         error = text("invalidAddress", typed);
@@ -105,6 +116,13 @@ final class Dialogs {
   }
 
   void showMessage(Component parent, String message) {
+    JOptionPane.showMessageDialog(parent, message, text("menu"), JOptionPane.WARNING_MESSAGE);
+  }
+
+  /** Both versions and where to get the plug-in, as text that can be selected and copied. */
+  void showVersionMismatch(Component parent, Version ours, Version host) {
+    JTextArea message = wrapped(text("versionMismatch", ours.plugin, String.valueOf(ours.fileFormat), host.plugin,
+        String.valueOf(host.fileFormat), RELEASES));
     JOptionPane.showMessageDialog(parent, message, text("menu"), JOptionPane.WARNING_MESSAGE);
   }
 

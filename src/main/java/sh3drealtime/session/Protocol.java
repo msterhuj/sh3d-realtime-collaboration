@@ -6,14 +6,30 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 
-/** Message tags and frame helpers. Each frame is one message: a tag byte, then its fields. */
+/**
+ * Message tags and frame helpers. Each frame is one message: a tag byte, then its fields; an empty frame is a ping.
+ * HELLO and VERSION_REFUSED keep their tag and their leading fields forever, so that any two versions of the plug-in
+ * understand each other's; nothing else is shared across versions.
+ */
 final class Protocol {
   static final String ID = "sh3d-realtime";
   static final int FLUSH_MS = 30;
 
-  /** Guest → host: protocol id, display name. */
+  /** Guest → host: protocol id, plug-in version, file format, display name, previous participant id or 0. */
   static final int HELLO = 1;
+  /** Host → guest, then closes: its plug-in version, its file format. */
+  static final int VERSION_REFUSED = 0;
+  /** Host → guest, even without password: nonce. */
+  static final int CHALLENGE = 10;
+  /** Guest → host: HMAC-SHA256(password, nonce). */
+  static final int AUTH = 11;
+  /** Either way, then closes: {@link Bye} ordinal. */
+  static final int BYE = 12;
   /** Host → guest: participant id. */
   static final int WELCOME = 2;
   /**
@@ -60,5 +76,18 @@ final class Protocol {
 
   static DataInputStream read(byte[] frame) {
     return new DataInputStream(new ByteArrayInputStream(frame));
+  }
+
+  /** HMAC-SHA256(password, nonce); the empty password is a valid one. */
+  static byte[] proof(String password, byte[] nonce) {
+    byte[] key = password.getBytes(StandardCharsets.UTF_8);
+    try {
+      Mac mac = Mac.getInstance("HmacSHA256");
+      // HMAC pads keys with zeros: {0} is the empty key, which SecretKeySpec rejects.
+      mac.init(new SecretKeySpec(key.length == 0 ? new byte[1] : key, "HmacSHA256"));
+      return mac.doFinal(nonce);
+    } catch (GeneralSecurityException e) {
+      throw new IllegalStateException(e);
+    }
   }
 }
