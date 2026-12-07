@@ -1,10 +1,13 @@
 package sh3drealtime.session;
 
+import static sh3drealtime.session.Protocol.ANNOUNCE;
 import static sh3drealtime.session.Protocol.BATCH;
+import static sh3drealtime.session.Protocol.CHUNK;
 import static sh3drealtime.session.Protocol.HELLO;
 import static sh3drealtime.session.Protocol.HOST_ID;
 import static sh3drealtime.session.Protocol.OPS;
 import static sh3drealtime.session.Protocol.REFUSAL;
+import static sh3drealtime.session.Protocol.REQUEST;
 import static sh3drealtime.session.Protocol.STATE;
 import static sh3drealtime.session.Protocol.WELCOME;
 
@@ -15,7 +18,9 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.concurrent.Executor;
 import sh3drealtime.sync.Codec;
@@ -26,7 +31,8 @@ import sh3drealtime.sync.SyncedHome;
  * The host's side of a session, without Swing: it orders every batch, its own and its guests', with a global
  * {@code seq} and broadcasts it to all guests, sender included, which acknowledges it (ADR 0002). What it cannot
  * apply goes back to the sender alone, before that acknowledgement, as a refusal carrying the authoritative state.
- * Apart from the accept thread, everything runs on the executor standing in for the EDT.
+ * Operations using a content wait until the content is received, and so do the later ones of the same guest.
+ * Apart from the accept thread and content chunks, everything runs on the executor standing in for the EDT.
  */
 public final class Host {
   /** Called on the executor standing in for the EDT. */
@@ -36,6 +42,7 @@ public final class Host {
   }
 
   private final SyncedHome synced;
+  private final Contents contents;
   private final Executor edt;
   private final Listener listener;
   private final ServerSocket server;
@@ -48,6 +55,7 @@ public final class Host {
 
   private Host(Home home, UserPreferences preferences, Executor edt, ServerSocket server, Listener listener) {
     this.synced = new SyncedHome(home, preferences);
+    this.contents = new Contents(preferences, edt, this::contentReceived);
     this.edt = edt;
     this.listener = listener;
     this.server = server;
@@ -96,15 +104,23 @@ public final class Host {
     return synced.fingerprint();
   }
 
+  List<String> requests() {
+    return contents.requests();
+  }
+
   private void accept() {
     while (!server.isClosed()) {
       try {
         Socket socket = server.accept();
-        Participant guest = new Participant(new Connection(socket, "sh3drealtime-guest"));
+        Participant guest = new Participant(contents.new Peer(new Connection(socket, "sh3drealtime-guest")));
         guest.connection.start(new Connection.Handler() {
           @Override
           public void onFrame(byte[] frame) {
-            inbox.add(new Received(guest, frame));
+            if (frame.length > 0 && frame[0] == CHUNK) {
+              receiveChunk(guest, frame);
+            } else {
+              inbox.add(new Received(guest, frame));
+            }
           }
 
           @Override
@@ -139,11 +155,47 @@ public final class Host {
         } else if (tag == OPS) {
           received.opId = in.readLong();
           received.ops = Codec.readOps(in);
-          run.add(received);
+          if (guest.waiting.isEmpty() && contents.resolve(guest.peer, received.ops)) {
+            run.add(received);
+          } else {
+            guest.waiting.add(received);
+          }
+        } else if (tag == ANNOUNCE) {
+          contents.receiveAnnounce(guest.peer, in);
+        } else if (tag == REQUEST) {
+          contents.receiveRequest(guest.peer, in);
         } else {
           throw new IOException("Unexpected message " + tag);
         }
       } catch (IOException | RuntimeException e) {
+        guest.connection.close();
+      }
+    }
+    apply(run);
+  }
+
+  private void receiveChunk(Participant guest, byte[] frame) {
+    try {
+      DataInputStream in = Protocol.read(frame);
+      in.readUnsignedByte();
+      contents.receiveChunk(guest.peer, in);
+    } catch (IOException | RuntimeException e) {
+      guest.connection.close();
+    }
+  }
+
+  /** Applies, as one run, what each guest sent that waited only for the contents now held. */
+  private void contentReceived() {
+    if (closed) {
+      return;
+    }
+    List<Received> run = new ArrayList<>();
+    for (Participant guest : guests) {
+      try {
+        while (!guest.waiting.isEmpty() && contents.resolve(guest.peer, guest.waiting.peek().ops)) {
+          run.add(guest.waiting.remove());
+        }
+      } catch (IOException e) {
         guest.connection.close();
       }
     }
@@ -176,7 +228,7 @@ public final class Host {
       Received received = run.get(i);
       List<Op> refused = refusals.get(i);
       if (!refused.isEmpty()) {
-        received.guest.connection.send(Protocol.frame(REFUSAL, out -> {
+        contents.send(received.guest.peer, refused, Protocol.frame(REFUSAL, out -> {
           out.writeLong(received.opId);
           Codec.writeOps(out, refused);
         }));
@@ -196,7 +248,7 @@ public final class Host {
     guest.id = ++lastParticipantId;
     guest.connection.send(Protocol.frame(WELCOME, out -> out.writeInt(guest.id)));
     List<Op> state = synced.fullState();
-    guest.connection.send(Protocol.frame(STATE, out -> {
+    contents.send(guest.peer, state, Protocol.frame(STATE, out -> {
       out.writeLong(seq);
       Codec.writeOps(out, state);
     }));
@@ -222,7 +274,7 @@ public final class Host {
       Codec.writeOps(out, ops);
     });
     for (Participant guest : guests) {
-      guest.connection.send(frame);
+      contents.send(guest.peer, ops, frame);
     }
   }
 
@@ -239,12 +291,16 @@ public final class Host {
   }
 
   private static final class Participant {
+    final Contents.Peer peer;
     final Connection connection;
+    /** Operations received after one that waits for a content, in arrival order. */
+    final Deque<Received> waiting = new ArrayDeque<>();
     int id = HOST_ID;
     String name;
 
-    Participant(Connection connection) {
-      this.connection = connection;
+    Participant(Contents.Peer peer) {
+      this.peer = peer;
+      this.connection = peer.connection;
     }
   }
 }

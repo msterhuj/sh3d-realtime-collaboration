@@ -6,10 +6,16 @@
 
 **Status:** ready-for-agent
 
-- [ ] Identité par le SHA-1 de SH3D (entrées triées, sans noms ni `LICENSE.TXT`), recalculé sans le package `io` ; unité de transfert selon les 4 règles de `writeHome`
-- [ ] Catalogue par défaut désigné par id + empreinte ; octets transférés seulement en cas d'écart
-- [ ] Annonce, demande des seuls contenus manquants, morceaux entrelacés avec les salves, lus dans le zip au moment de l'envoi
-- [ ] Recréation par zip temporaire puis `TemporaryURLContent`
-- [ ] Une opération qui utilise un contenu attend qu'il soit reçu ; chez l'hôte, les opérations suivantes de cet invité attendent dans leur ordre d'arrivée, les autres invités ne sont pas touchés ; chez l'invité, les salves suivantes attendent dans l'ordre des `seq`
-- [ ] À l'arrivée, rien n'est appliqué avant la réception des contenus demandés
-- [ ] Tests dans le harnais : import d'un modèle multi-parties pendant un déplacement continu ; arrivée qui ne redemande pas un contenu déjà présent ; maison de l'invité enregistrée puis relue avec ses contenus
+- [x] Identité par le SHA-1 de SH3D (entrées triées, sans noms ni `LICENSE.TXT`), recalculé sans le package `io` ; unité de transfert selon les 4 règles de `writeHome`
+- [x] Catalogue par défaut désigné par id + empreinte ; octets transférés seulement en cas d'écart
+- [x] Annonce, demande des seuls contenus manquants, morceaux entrelacés avec les salves, lus dans le zip au moment de l'envoi
+- [x] Recréation par zip temporaire puis `TemporaryURLContent`
+- [x] Une opération qui utilise un contenu attend qu'il soit reçu ; chez l'hôte, les opérations suivantes de cet invité attendent dans leur ordre d'arrivée, les autres invités ne sont pas touchés ; chez l'invité, les salves suivantes attendent dans l'ordre des `seq`
+- [x] À l'arrivée, rien n'est appliqué avant la réception des contenus demandés
+- [x] Tests dans le harnais : import d'un modèle multi-parties pendant un déplacement continu ; arrivée qui ne redemande pas un contenu déjà présent ; maison de l'invité enregistrée puis relue avec ses contenus
+
+## Comments
+
+- Seul le meuble porte des contenus pour l'instant (champs de création `icon` et `model`, type `CONTENT` de la table) : textures et images de fond suivront avec leurs propriétés (tickets 07 et 09), sans rien à ajouter au transfert.
+- Un meuble absent du catalogue local reçoit un nom vide et une taille de 100 cm tant que les groupes du meuble (ticket 09) ne les portent pas.
+- Le SHA-1 d'un contenu local est calculé sur l'EDT à la première lecture (puis mis en cache) ; le contrôle hors EDT de l'émetteur reste au ticket 13.

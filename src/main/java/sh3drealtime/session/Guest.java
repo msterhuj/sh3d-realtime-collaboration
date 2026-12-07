@@ -1,9 +1,12 @@
 package sh3drealtime.session;
 
+import static sh3drealtime.session.Protocol.ANNOUNCE;
 import static sh3drealtime.session.Protocol.BATCH;
+import static sh3drealtime.session.Protocol.CHUNK;
 import static sh3drealtime.session.Protocol.HELLO;
 import static sh3drealtime.session.Protocol.OPS;
 import static sh3drealtime.session.Protocol.REFUSAL;
+import static sh3drealtime.session.Protocol.REQUEST;
 import static sh3drealtime.session.Protocol.STATE;
 import static sh3drealtime.session.Protocol.WELCOME;
 
@@ -14,8 +17,10 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.List;
 import java.util.concurrent.Executor;
 import sh3drealtime.sync.Codec;
@@ -25,7 +30,8 @@ import sh3drealtime.sync.SyncedHome;
 /**
  * A guest's side of a session, without Swing. Local changes apply at once and become pending writes: remote
  * values of a pending pair are ignored until the host acknowledges its last write, which is ordered later and wins.
- * Everything but {@link #join} runs on the executor standing in for the EDT.
+ * The full state and each batch wait until the contents they use are received, and so do the later ones. Everything
+ * but {@link #join} and content chunks runs on the executor standing in for the EDT.
  */
 public final class Guest {
   static final int CONNECT_TIMEOUT_MS = 10_000;
@@ -43,17 +49,24 @@ public final class Guest {
   }
 
   private final SyncedHome synced;
+  private final Contents contents;
+  private final Contents.Peer host;
   private final Listener listener;
   private final Connection connection;
+  /** The full state, batches and refusals not handled yet, in seq order. */
+  private final Deque<Received> waiting = new ArrayDeque<>();
   private final Ticker ticker;
   private int participantId;
   private long lastOpId;
   private long lastSeq = -1;
+  private boolean stateReceived;
   private boolean joined;
   private boolean closed;
 
   private Guest(Home home, UserPreferences preferences, Executor edt, Connection connection, Listener listener) {
     this.synced = new SyncedHome(home, preferences);
+    this.contents = new Contents(preferences, edt, this::contentReceived);
+    this.host = contents.new Peer(connection);
     this.connection = connection;
     this.listener = listener;
     ticker = new Ticker(edt, Protocol.FLUSH_MS, this::flush);
@@ -61,7 +74,11 @@ public final class Guest {
     connection.start(new Connection.Handler() {
       @Override
       public void onFrame(byte[] frame) {
-        inbox.add(frame);
+        if (frame.length > 0 && frame[0] == CHUNK) {
+          receiveChunk(frame);
+        } else {
+          inbox.add(frame);
+        }
       }
 
       @Override
@@ -119,12 +136,8 @@ public final class Guest {
     return synced.fingerprint();
   }
 
-  /**
-   * Handles every frame waiting, in order. Consecutive batches of others apply as one run, which ends at an
-   * acknowledgement of this guest's own write or at a refusal: remote values ordered after them must win.
-   */
+  /** Handles every frame waiting, in order: content messages at once, the others once their contents are held. */
   private void receive(List<byte[]> frames) {
-    List<List<Op>> run = new ArrayList<>();
     try {
       for (byte[] frame : frames) {
         if (closed) {
@@ -134,43 +147,83 @@ public final class Guest {
         int tag = in.readUnsignedByte();
         if (tag == WELCOME && participantId == 0) {
           participantId = in.readInt();
-        } else if (tag == STATE && participantId != 0 && !joined) {
+        } else if (tag == STATE && participantId != 0 && !stateReceived) {
+          stateReceived = true;
           long seq = in.readLong();
-          List<Op> state = Codec.readOps(in);
-          synced.apply(Collections.singletonList(state), new ArrayList<>());
-          lastSeq = seq;
-          joined = true;
-          if (!state.isEmpty()) {
-            listener.remoteApplied();
-          }
-          listener.joined();
-        } else if (tag == BATCH && joined) {
+          waiting.add(new Received(tag, seq, 0, 0, Codec.readOps(in)));
+        } else if (tag == BATCH && stateReceived) {
           long seq = in.readLong();
           int origin = in.readInt();
           long opId = in.readLong();
-          List<Op> ops = Codec.readOps(in);
-          lastSeq = seq;
-          if (origin == participantId) {
-            apply(run);
-            synced.acknowledge(opId);
-          } else if (!ops.isEmpty()) {
-            run.add(ops);
-          }
-        } else if (tag == REFUSAL && joined) {
+          waiting.add(new Received(tag, seq, origin, opId, Codec.readOps(in)));
+        } else if (tag == REFUSAL && stateReceived) {
           long opId = in.readLong();
-          List<Op> refusals = Codec.readOps(in);
-          apply(run);
-          flush();
-          synced.align(refusals, opId);
-          listener.remoteApplied();
+          waiting.add(new Received(tag, 0, 0, opId, Codec.readOps(in)));
+        } else if (tag == ANNOUNCE && participantId != 0) {
+          contents.receiveAnnounce(host, in);
+        } else if (tag == REQUEST && joined) {
+          contents.receiveRequest(host, in);
         } else {
           throw new IOException("Unexpected message " + tag);
         }
       }
-      apply(run);
+      handleWaiting();
     } catch (IOException | RuntimeException e) {
       connection.close();
     }
+  }
+
+  private void receiveChunk(byte[] frame) {
+    try {
+      DataInputStream in = Protocol.read(frame);
+      in.readUnsignedByte();
+      contents.receiveChunk(host, in);
+    } catch (IOException | RuntimeException e) {
+      connection.close();
+    }
+  }
+
+  private void contentReceived() {
+    try {
+      handleWaiting();
+    } catch (IOException | RuntimeException e) {
+      connection.close();
+    }
+  }
+
+  /**
+   * Handles what waits, in order, as far as its contents are held. Consecutive batches of others apply as one run,
+   * which ends at an acknowledgement of this guest's own write or at a refusal: remote values ordered after them
+   * must win.
+   */
+  private void handleWaiting() throws IOException {
+    List<List<Op>> run = new ArrayList<>();
+    while (!closed && !waiting.isEmpty() && contents.resolve(host, waiting.peek().ops)) {
+      Received received = waiting.remove();
+      if (received.tag == STATE) {
+        synced.apply(Collections.singletonList(received.ops), new ArrayList<>());
+        lastSeq = received.seq;
+        joined = true;
+        if (!received.ops.isEmpty()) {
+          listener.remoteApplied();
+        }
+        listener.joined();
+      } else if (received.tag == BATCH) {
+        lastSeq = received.seq;
+        if (received.origin == participantId) {
+          apply(run);
+          synced.acknowledge(received.opId);
+        } else if (!received.ops.isEmpty()) {
+          run.add(received.ops);
+        }
+      } else {
+        apply(run);
+        flush();
+        synced.align(received.ops, received.opId);
+        listener.remoteApplied();
+      }
+    }
+    apply(run);
   }
 
   private void apply(List<List<Op>> run) {
@@ -190,10 +243,26 @@ public final class Guest {
     if (!ops.isEmpty()) {
       long opId = ++lastOpId;
       synced.pend(ops, opId);
-      connection.send(Protocol.frame(OPS, out -> {
+      contents.send(host, ops, Protocol.frame(OPS, out -> {
         out.writeLong(opId);
         Codec.writeOps(out, ops);
       }));
+    }
+  }
+
+  private static final class Received {
+    final int tag;
+    final long seq;
+    final int origin;
+    final long opId;
+    final List<Op> ops;
+
+    Received(int tag, long seq, int origin, long opId, List<Op> ops) {
+      this.tag = tag;
+      this.seq = seq;
+      this.origin = origin;
+      this.opId = opId;
+      this.ops = ops;
     }
   }
 }

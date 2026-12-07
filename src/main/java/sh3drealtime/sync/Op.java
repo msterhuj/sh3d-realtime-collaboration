@@ -1,5 +1,8 @@
 package sh3drealtime.sync;
 
+import java.util.ArrayList;
+import java.util.List;
+import sh3drealtime.content.SharedContent;
 import sh3drealtime.sync.PropertyTable.Kind;
 
 /** An operation on the shared home; opaque outside this package, encoded by {@link Codec}. */
@@ -8,6 +11,30 @@ public abstract class Op {
 
   private Op(String id) {
     this.id = id;
+  }
+
+  /** Every content value {@code ops} carry, the same content possibly more than once. */
+  public static List<SharedContent> contents(List<Op> ops) {
+    List<SharedContent> contents = new ArrayList<>();
+    for (Op op : ops) {
+      if (op instanceof Creation) {
+        collect(((Creation) op).creation, contents);
+        collect(((Creation) op).groups, contents);
+      } else if (op instanceof Update) {
+        collect(((Update) op).values, contents);
+      }
+    }
+    return contents;
+  }
+
+  private static void collect(Object[] values, List<SharedContent> contents) {
+    for (Object value : values) {
+      if (value instanceof SharedContent) {
+        contents.add((SharedContent) value);
+      } else if (value instanceof Object[]) {
+        collect((Object[]) value, contents);
+      }
+    }
   }
 
   static final class Creation extends Op {
