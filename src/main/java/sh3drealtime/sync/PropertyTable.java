@@ -10,14 +10,11 @@ import com.eteks.sweethome3d.model.UserPreferences;
 import java.io.DataInput;
 import java.io.DataOutput;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.UncheckedIOException;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.List;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
+import sh3drealtime.content.SharedContent;
 
 /**
  * The synchronized model as data (.scratch/sync-temps-reel/table-proprietes.md). It alone drives the codec,
@@ -27,11 +24,13 @@ final class PropertyTable {
   private PropertyTable() {}
 
   enum Kind {
-    /** A piece of the local furniture catalog, designated by its catalog id and the SHA-1 of its model. */
     PIECE_OF_FURNITURE(HomePieceOfFurniture.class,
         new Property[] {
             property("catalogId", Type.STRING, HomePieceOfFurniture::getCatalogId, null),
-            property("model", Type.SHA1, (HomePieceOfFurniture piece) -> sha1(piece.getModel()), null)},
+            property("icon", Type.CONTENT,
+                (HomePieceOfFurniture piece) -> SharedContent.of(piece.getIcon(), piece.getCatalogId()), null),
+            property("model", Type.CONTENT,
+                (HomePieceOfFurniture piece) -> SharedContent.of(piece.getModel(), piece.getCatalogId()), null)},
         group("position",
             property("x", Type.FLOAT, HomePieceOfFurniture::getX, (HomePieceOfFurniture p, Float v) -> p.setX(v)),
             property("y", Type.FLOAT, HomePieceOfFurniture::getY, (HomePieceOfFurniture p, Float v) -> p.setY(v)),
@@ -39,11 +38,19 @@ final class PropertyTable {
                 (HomePieceOfFurniture p, Float v) -> p.setAngle(v)))) {
       @Override
       HomeObject create(String id, Object[] creation, UserPreferences preferences) {
-        CatalogPieceOfFurniture piece = preferences.getFurnitureCatalog().getPieceOfFurnitureWithId((String) creation[0]);
-        if (piece == null || !Arrays.equals(sha1(piece.getModel()), (byte[]) creation[1])) {
-          throw new IllegalStateException("Content missing from the local catalog: " + creation[0]);
-        }
-        return new HomePieceOfFurniture(id, piece);
+        String catalogId = (String) creation[0];
+        Content icon = SharedContent.content(creation[1]);
+        Content model = SharedContent.content(creation[2]);
+        CatalogPieceOfFurniture catalogPiece = catalogId == null
+            ? null : preferences.getFurnitureCatalog().getPieceOfFurnitureWithId(catalogId);
+        // ponytail: a piece missing from the local catalog gets a placeholder name and size until the furniture
+        // groups carry them.
+        HomePieceOfFurniture piece = new HomePieceOfFurniture(id, catalogPiece != null ? catalogPiece
+            : new CatalogPieceOfFurniture(catalogId, "", null, icon, model, 100, 100, 100, 0, true, null, null, true,
+                null, null));
+        piece.setIcon(icon);
+        piece.setModel(model);
+        return piece;
       }
 
       @Override
@@ -157,25 +164,35 @@ final class PropertyTable {
     STRING {
       @Override
       void write(DataOutput out, Object value) throws IOException {
-        out.writeUTF((String) value);
+        out.writeBoolean(value != null);
+        if (value != null) {
+          out.writeUTF((String) value);
+        }
       }
 
       @Override
       Object read(DataInput in) throws IOException {
-        return in.readUTF();
+        return in.readBoolean() ? in.readUTF() : null;
       }
     },
-    SHA1 {
+    /** A {@link SharedContent}, by its SHA-1. */
+    CONTENT {
       @Override
       void write(DataOutput out, Object value) throws IOException {
-        out.write((byte[]) value);
+        out.writeBoolean(value != null);
+        if (value != null) {
+          out.write(((SharedContent) value).sha1);
+        }
       }
 
       @Override
       Object read(DataInput in) throws IOException {
-        byte[] digest = new byte[20];
-        in.readFully(digest);
-        return digest;
+        if (!in.readBoolean()) {
+          return null;
+        }
+        byte[] sha1 = new byte[20];
+        in.readFully(sha1);
+        return SharedContent.received(sha1);
       }
     };
 
@@ -204,22 +221,5 @@ final class PropertyTable {
       values[i] = properties[i].getter.apply(object);
     }
     return values;
-  }
-
-  // ponytail: plain SHA-1 of the stream, equal to SH3D's digest only for single-file contents; zipped and
-  // multi-part models need SH3D's sorted-entries digest.
-  static byte[] sha1(Content content) {
-    try (InputStream in = content.openStream()) {
-      MessageDigest digest = MessageDigest.getInstance("SHA-1");
-      byte[] buffer = new byte[8192];
-      for (int n; (n = in.read(buffer)) > 0; ) {
-        digest.update(buffer, 0, n);
-      }
-      return digest.digest();
-    } catch (IOException e) {
-      throw new UncheckedIOException(e);
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException(e);
-    }
   }
 }

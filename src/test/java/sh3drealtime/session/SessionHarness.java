@@ -1,11 +1,13 @@
 package sh3drealtime.session;
 
 import com.eteks.sweethome3d.model.CatalogPieceOfFurniture;
+import com.eteks.sweethome3d.model.Content;
 import com.eteks.sweethome3d.model.FurnitureCatalog;
 import com.eteks.sweethome3d.model.FurnitureCategory;
 import com.eteks.sweethome3d.model.Home;
 import com.eteks.sweethome3d.model.HomePieceOfFurniture;
 import com.eteks.sweethome3d.model.Library;
+import com.eteks.sweethome3d.model.TexturesCatalog;
 import com.eteks.sweethome3d.model.UserPreferences;
 import com.eteks.sweethome3d.tools.URLContent;
 import java.io.IOException;
@@ -109,6 +111,11 @@ final class SessionHarness implements AutoCloseable {
   /** Number of batches the host has ordered so far. */
   long hostSeq() throws Exception {
     return host.call(home -> hostSession.seq());
+  }
+
+  /** SHA-1s, in hex, of the contents guests requested from the host so far. */
+  List<String> hostRequests() throws Exception {
+    return host.call(home -> new ArrayList<>(hostSession.requests()));
   }
 
   /** Waits until no participant has anything to send or to receive. */
@@ -231,6 +238,12 @@ final class SessionHarness implements AutoCloseable {
       return new HomePieceOfFurniture(preferences.getFurnitureCatalog().getPieceOfFurnitureWithId(catalogId));
     }
 
+    /** A new piece imported with {@code model} and {@code icon}, outside any catalog, not yet added to the home. */
+    HomePieceOfFurniture importedPiece(Content model, Content icon) {
+      return new HomePieceOfFurniture(new CatalogPieceOfFurniture(null, "Imported", null, icon, model, 50, 60, 70, 0,
+          true, null, null, true, null, null));
+    }
+
     HomePieceOfFurniture piece(String id) throws Exception {
       return call(home -> home.getFurniture().stream().filter(p -> p.getId().equals(id)).findFirst().orElse(null));
     }
@@ -248,6 +261,7 @@ final class SessionHarness implements AutoCloseable {
         throw new UncheckedIOException(e);
       }
       setFurnitureCatalog(catalog);
+      setTexturesCatalog(new TexturesCatalog());
     }
 
     @Override

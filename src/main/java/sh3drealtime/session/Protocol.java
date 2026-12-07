@@ -24,6 +24,15 @@ final class Protocol {
   static final int BATCH = 5;
   /** Host → sender, before the batch acknowledging the same opId: opId, authoritative state of what was refused. */
   static final int REFUSAL = 6;
+  /**
+   * Either way, before the first operation using a content the peer was not told about: SHA-1, catalog id or
+   * absent, primary entry, entry count, then each entry name and size.
+   */
+  static final int ANNOUNCE = 7;
+  /** Either way, for an announced content the receiver misses: SHA-1. */
+  static final int REQUEST = 8;
+  /** Either way, answering a request, interleaved with the other messages: SHA-1, the next bytes of its entries. */
+  static final int CHUNK = 9;
 
   static final int HOST_ID = 0;
 

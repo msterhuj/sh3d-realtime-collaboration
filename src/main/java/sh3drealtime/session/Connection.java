@@ -2,17 +2,24 @@ package sh3drealtime.session;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
+import java.io.Closeable;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.net.Socket;
+import java.util.Queue;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** One TCP link: frames prefixed by their 4-byte length, a reader thread and a writer thread. */
+/**
+ * One TCP link: frames prefixed by their 4-byte length, a reader thread and a writer thread. The writer sends the
+ * chunks of uploads, one upload after the other, only when no frame is queued.
+ */
 final class Connection {
   static final int MAX_FRAME = 64 << 20;
+  private static final byte[] WAKE = new byte[0];
 
   interface Handler {
     /** Called on the reader thread, in arrival order. */
@@ -22,6 +29,11 @@ final class Connection {
     void onClosed();
   }
 
+  interface Upload extends Closeable {
+    /** The next frame, or null once done. Called on the writer thread. */
+    byte[] next() throws IOException;
+  }
+
   private final Socket socket;
   private final DataInputStream in;
   private final DataOutputStream out;
@@ -29,6 +41,7 @@ final class Connection {
   private final Thread writer;
   // ponytail: unbounded queue; bound it and cut a slow guest once BYE exists.
   private final BlockingQueue<byte[]> outgoing = new LinkedBlockingQueue<>();
+  private final Queue<Upload> uploads = new ConcurrentLinkedQueue<>();
   private final AtomicBoolean closed = new AtomicBoolean();
   private Handler handler;
 
@@ -51,6 +64,11 @@ final class Connection {
 
   void send(byte[] frame) {
     outgoing.add(frame);
+  }
+
+  void upload(Upload upload) {
+    uploads.add(upload);
+    outgoing.add(WAKE);
   }
 
   void close() {
@@ -84,7 +102,16 @@ final class Connection {
   private void write() {
     try {
       while (true) {
-        byte[] frame = outgoing.take();
+        byte[] frame = outgoing.poll();
+        if (frame == null) {
+          frame = nextChunk();
+        }
+        if (frame == null) {
+          frame = outgoing.take();
+        }
+        if (frame == WAKE) {
+          continue;
+        }
         out.writeInt(frame.length);
         out.write(frame);
         if (outgoing.isEmpty()) {
@@ -93,6 +120,30 @@ final class Connection {
       }
     } catch (IOException | InterruptedException e) {
       close();
+    } finally {
+      for (Upload upload; (upload = uploads.poll()) != null; ) {
+        closeQuietly(upload);
+      }
+    }
+  }
+
+  private byte[] nextChunk() throws IOException {
+    for (Upload upload; (upload = uploads.peek()) != null; ) {
+      byte[] chunk = upload.next();
+      if (chunk != null) {
+        return chunk;
+      }
+      uploads.remove();
+      closeQuietly(upload);
+    }
+    return null;
+  }
+
+  private static void closeQuietly(Closeable closeable) {
+    try {
+      closeable.close();
+    } catch (IOException ignored) {
+      // Nothing left to read from it.
     }
   }
 }
