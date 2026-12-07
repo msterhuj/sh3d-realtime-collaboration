@@ -60,7 +60,6 @@ public final class Guest {
   /** Delay before the second reconnection attempt, doubled for each next one up to {@link #MAX_RETRY_MS}. */
   static final long FIRST_RETRY_MS = 2_000;
   static final long MAX_RETRY_MS = 10_000;
-  /** Reconnection gives up past this long. */
   static final long RECONNECT_WINDOW_MS = 120_000;
   private static final Logger LOGGER = Logger.getLogger(Guest.class.getName());
 
