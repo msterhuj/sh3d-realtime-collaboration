@@ -200,7 +200,7 @@ Des modules profonds, chacun derrière une interface étroite. Seuls les modules
      - références des quatre chargeurs : acceptées seulement si le JDK les résout dans le même zip, ou si la résolution échoue ;
      - refus de tout fichier principal LWS.
 
-     Par session : 1 Gio et 4 096 contenus distincts, réservés à l'annonce. Chaque entrée est comptée à la réception ; un dépassement de l'annonce viole le protocole et coupe la connexion. Le résultat est soit accepté, soit un motif de la liste fermée (`TAILLE`, `ENTREES`, `NOM`, `PIXELS`, `IMAGE_ILLISIBLE`, `DOCTYPE`, `REFERENCE_EXTERNE`, `LWS`, `BUDGET`), avec le nom de l'entrée et les valeurs mesurées.
+     Une annonce au-delà des bornes d'un contenu (entrées, noms, taille totale) est refusée sans demande. Par session : 1 Gio et 4 096 contenus distincts, réservés à l'annonce, chez l'hôte comme chez chaque invité pour ce qu'il reçoit. Chaque entrée est comptée à la réception ; un dépassement de l'annonce viole le protocole et coupe la connexion. Le résultat est soit accepté, soit un motif de la liste fermée (`TAILLE`, `ENTREES`, `NOM`, `PIXELS`, `IMAGE_ILLISIBLE`, `DOCTYPE`, `REFERENCE_EXTERNE`, `LWS`, `BUDGET`), avec le nom de l'entrée et les valeurs mesurées.
    - **Qui filtre** :
      - l'émetteur contrôle hors de l'EDT avant l'annonce ; sur un échec, il se refuse lui-même l'ajout, hors pile d'annulation, par le code des refus ;
      - l'hôte contrôle les contenus des invités, et toute sa maison avant l'ouverture (sauf le catalogue reconnu) ; il ne relaie un contenu qu'une fois validé, avant la salve qui l'utilise ;

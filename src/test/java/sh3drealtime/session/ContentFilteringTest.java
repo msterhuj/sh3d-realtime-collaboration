@@ -125,7 +125,7 @@ class ContentFilteringTest {
     Content first = ContentTransferTest.multiPartModel(1 << 10);
     Content second = ContentTransferTest.multiPartModel(2 << 10);
     try (SessionHarness session = withChair(1)) {
-      session.limitHostBudget(Long.MAX_VALUE, 1);
+      session.limitBudget(session.host(), Long.MAX_VALUE, 1);
       SessionHarness.Participant guest = session.guest(1);
       String accepted = add(guest, guest.importedPiece(first, null));
       session.awaitCalm();
@@ -142,12 +142,45 @@ class ContentFilteringTest {
   }
 
   @Test
+  void theHostRefusesAContentAnnouncedBeyondTheBoundsOfOneWithoutRequestingIt() throws Exception {
+    List<String> names = new ArrayList<>();
+    for (int i = 0; i < 257; i++) {
+      names.add("part" + i + ".obj");
+    }
+    Content tooManyEntries = ContentTransferTest.zip(names);
+    try (SessionHarness session = withChair(1)) {
+      SessionHarness.Participant guest = session.guest(1);
+      session.stopCheckingOwnContents(guest);
+      String refused = add(guest, guest.importedPiece(tooManyEntries, null));
+
+      assertEquals(Arrays.asList("joined", "withdrawn ENTREES Imported"), guest.awaitEvents(2));
+      session.awaitCalm();
+      assertEquals(Collections.emptyList(), session.requests(guest), "requested of the guest");
+      assertNowhere(session, refused);
+    }
+  }
+
+  @Test
+  void aGuestLeavesOnContentsFromAHostThatDoesNotCheckBeyondTheBudgetOfTheSharedHome() throws Exception {
+    try (SessionHarness session = withChair(1)) {
+      SessionHarness.Participant guest = session.guest(1);
+      session.limitBudget(guest, Long.MAX_VALUE, 1);
+      SessionHarness.Participant host = session.host();
+      session.stopCheckingOwnContents(host);
+      add(host, host.importedPiece(ContentTransferTest.multiPartModel(1 << 10), null));
+      add(host, host.importedPiece(ContentTransferTest.multiPartModel(2 << 10), null));
+
+      assertEquals(Arrays.asList("joined", "closed CONTENT_REFUSED"), guest.awaitEvents(2));
+    }
+  }
+
+  @Test
   void aTransferCutByAReconnectionCountsOnceInTheBudget() throws Exception {
     Content model = ContentTransferTest.multiPartModel(1 << 10);
     try (SessionHarness session = SessionHarness.start(0, host -> {})) {
       SessionHarness.Participant guest = session.joinThroughLink();
       session.awaitCalm();
-      session.limitHostBudget(Long.MAX_VALUE, 1);
+      session.limitBudget(session.host(), Long.MAX_VALUE, 1);
 
       // The host gets the announcement and reserves, but its request never reaches the guest.
       guest.link.carry(true, false);

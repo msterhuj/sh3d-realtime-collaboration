@@ -320,11 +320,12 @@ final class SessionHarness implements AutoCloseable {
     host.edit(home -> hostSession.exclude(guestId));
   }
 
-  /** Lowers the budget of the shared home. */
-  void limitHostBudget(long maxBytes, int maxContents) throws Exception {
-    host.edit(home -> {
-      hostSession.budget().maxBytes = maxBytes;
-      hostSession.budget().maxContents = maxContents;
+  /** Lowers the budget of the shared home, as {@code participant} counts it. */
+  void limitBudget(Participant participant, long maxBytes, int maxContents) throws Exception {
+    participant.edit(home -> {
+      Contents.Budget budget = participant == host ? hostSession.budget() : participant.guestSession.budget();
+      budget.maxBytes = maxBytes;
+      budget.maxContents = maxContents;
     });
   }
 
@@ -344,9 +345,10 @@ final class SessionHarness implements AutoCloseable {
     return host.call(home -> hostSession.seq());
   }
 
-  /** SHA-1s, in hex, of the contents guests requested from the host so far. */
-  List<String> hostRequests() throws Exception {
-    return host.call(home -> new ArrayList<>(hostSession.requests()));
+  /** SHA-1s, in hex, of the contents peers requested from {@code participant} so far. */
+  List<String> requests(Participant participant) throws Exception {
+    return participant.call(home -> new ArrayList<>(
+        participant == host ? hostSession.requests() : participant.guestSession.requests()));
   }
 
   /** Waits until no participant has anything to send or to receive. */

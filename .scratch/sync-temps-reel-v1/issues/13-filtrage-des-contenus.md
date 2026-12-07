@@ -20,4 +20,5 @@
 - Chez l'invité qui refuse, la fin passe par `closed(Bye.CONTENT_REFUSED)` : le dialogue de fin donne la cause, pas le détail du refus (non journalisé).
 - Pendant le contrôle de l'émetteur, seul le changement qui utilise le contenu attend (« retenu » hors de la copie connue, avec ce qui nomme un objet retenu) ; le reste part et les salves des autres s'appliquent. Une valeur distante d'une paire retenue ne va qu'à la copie connue : le changement retenu, envoyé ensuite, passe après elle ; refusé, il lui cède la place (`SyncedHome.withdraw`).
 - Interface non testée automatiquement (dialogue « Contenu refusé », progression et tableau du refus d'ouverture) : cases ajoutées à `docs/checklist-manuelle.md`.
-- Pas de contrôle préalable du budget par l'invité (approximatif selon la carte) : un refus `BUDGET` vient toujours de l'hôte.
+- L'invité tient le même budget, pour ce qu'il reçoit et ce qu'il ajoute : un hôte qui ne filtre pas et le dépasse le fait partir avec `CONTENT_REFUSED`.
+- Une annonce au-delà des bornes d'un contenu (nombre d'entrées, noms, 64 Mio en tout) est refusée sans demander les octets.

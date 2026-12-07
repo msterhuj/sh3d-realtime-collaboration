@@ -9,6 +9,7 @@ import java.net.MalformedURLException;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
@@ -102,22 +103,19 @@ public final class ContentCheck {
    * @return null if accepted, else the first refusal met
    */
   public static Refusal check(List<Entry> entries, String primary, OutputStream zip) throws IOException {
-    if (entries.size() > MAX_ENTRIES) {
-      return new Refusal(Reason.ENTREES, null, entries.size(), MAX_ENTRIES, null);
+    List<String> entryNames = new ArrayList<>();
+    for (Entry entry : entries) {
+      entryNames.add(entry.name);
+    }
+    Refusal named = checkNames(entryNames);
+    if (named != null) {
+      return named;
     }
     URL base = new URL("jar:" + ZIP + URLEncoder.encode(primary, "UTF-8").replace("+", "%20").replace("%2F", "/"));
-    Set<String> names = new HashSet<>();
     ZipOutputStream zipOut = new ZipOutputStream(zip);
     long total = 0;
     for (int i = 0; i < entries.size(); i++) {
       Entry entry = entries.get(i);
-      int nameBytes = entry.name.getBytes(StandardCharsets.UTF_8).length;
-      if (nameBytes > MAX_NAME_BYTES) {
-        return new Refusal(Reason.NOM, entry.name, nameBytes, MAX_NAME_BYTES, null);
-      }
-      if (!names.add(entry.name)) {
-        return new Refusal(Reason.NOM, entry.name, -1, -1, null);
-      }
       Buffer data = new Buffer();
       total += copy(entry.data, data, MAX_BYTES - total + 1);
       if (total > MAX_BYTES) {
@@ -143,6 +141,40 @@ public final class ContentCheck {
    * Applies the union of the rules of SH3D's four loaders, which all try the primary entry in turn whatever
    * its name, open references as they read them, and read map_Kd in whichever entry mtllib names.
    */
+  /** The refusal of a content announced with these entries and sizes, known before its bytes; null if none. */
+  public static Refusal checkAnnounced(List<String> names, long[] sizes) {
+    Refusal refusal = checkNames(names);
+    if (refusal != null) {
+      return refusal;
+    }
+    long total = 0;
+    String crossing = null;
+    for (int i = 0; i < sizes.length; i++) {
+      total = sizes[i] > Long.MAX_VALUE - total ? Long.MAX_VALUE : total + sizes[i];
+      if (crossing == null && total > MAX_BYTES) {
+        crossing = names.get(i);
+      }
+    }
+    return crossing == null ? null : new Refusal(Reason.TAILLE, crossing, total, MAX_BYTES, null);
+  }
+
+  private static Refusal checkNames(List<String> names) {
+    if (names.size() > MAX_ENTRIES) {
+      return new Refusal(Reason.ENTREES, null, names.size(), MAX_ENTRIES, null);
+    }
+    Set<String> distinct = new HashSet<>();
+    for (String name : names) {
+      int nameBytes = name.getBytes(StandardCharsets.UTF_8).length;
+      if (nameBytes > MAX_NAME_BYTES) {
+        return new Refusal(Reason.NOM, name, nameBytes, MAX_NAME_BYTES, null);
+      }
+      if (!distinct.add(name)) {
+        return new Refusal(Reason.NOM, name, -1, -1, null);
+      }
+    }
+    return null;
+  }
+
   private static Refusal checkEntry(String name, byte[] data, int length, boolean primary, URL base) {
     Refusal refusal = null;
     if (primary) {

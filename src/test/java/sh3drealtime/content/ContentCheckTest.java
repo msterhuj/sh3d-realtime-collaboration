@@ -80,6 +80,23 @@ class ContentCheckTest {
   }
 
   @Test
+  void boundsAnAnnouncedContentBeforeItsBytesWithoutOverflowing() {
+    long max = 64L << 20;
+    assertNull(ContentCheck.checkAnnounced(Arrays.asList("a.obj", "b.bin"), new long[] {max - 10, 10}));
+    assertRefusal(ContentCheck.checkAnnounced(Arrays.asList("a.obj", "b.bin", "c.bin"),
+        new long[] {Long.MAX_VALUE, Long.MAX_VALUE, 1}), Reason.TAILLE, "a.obj", Long.MAX_VALUE, max);
+    List<String> names = new ArrayList<>();
+    for (int i = 0; i < 257; i++) {
+      names.add(String.valueOf(i));
+    }
+    assertRefusal(ContentCheck.checkAnnounced(names, new long[257]), Reason.ENTREES, null, 257, 256);
+    String name1025 = repeat("\u00e9", 512) + "a";
+    assertRefusal(ContentCheck.checkAnnounced(Arrays.asList(name1025), new long[1]), Reason.NOM, name1025, 1025, 1024);
+    assertRefusal(ContentCheck.checkAnnounced(Arrays.asList("a.obj", "a.obj"), new long[2]),
+        Reason.NOM, "a.obj", -1, -1);
+  }
+
+  @Test
   void boundsEntryCount() throws IOException {
     assertNull(check(emptyEntries(256), "0"));
     assertRefusal(check(emptyEntries(257), "0"), Reason.ENTREES, null, 257, 256);

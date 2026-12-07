@@ -75,7 +75,10 @@ final class Contents {
     void refused(Peer peer, byte[] sha1, ContentCheck.Refusal refusal);
   }
 
-  /** The single budget of a shared home, on the host: contents are reserved, and never given back but on refusal. */
+  /**
+   * The budget of a shared home, the host's and each guest's own for what it receives: contents are reserved, and
+   * never given back but on refusal.
+   */
   static final class Budget {
     long maxBytes = ContentCheck.MAX_SHARED_BYTES;
     int maxContents = ContentCheck.MAX_SHARED_CONTENTS;
@@ -104,8 +107,7 @@ final class Contents {
   private final UserPreferences preferences;
   private final Executor edt;
   private final Events events;
-  /** Null but on the host. */
-  final Budget budget;
+  final Budget budget = new Budget();
   private final Map<String, SharedContent> held = new HashMap<>();
   private final Map<String, ContentCheck.Refusal> refused = new HashMap<>();
   /** Own contents being checked. */
@@ -114,10 +116,9 @@ final class Contents {
   /** False only to stand for a participant modified not to check what it sends. */
   boolean checksOwn = true;
 
-  Contents(UserPreferences preferences, Executor edt, Budget budget, Events events) {
+  Contents(UserPreferences preferences, Executor edt, Events events) {
     this.preferences = preferences;
     this.edt = edt;
-    this.budget = budget;
     this.events = events;
   }
 
@@ -184,7 +185,7 @@ final class Contents {
           long checkedSize = size;
           edt.execute(() -> {
             checking.remove(key);
-            ContentCheck.Refusal decided = checked == null && budget != null ? budget.reserve(checkedSize) : checked;
+            ContentCheck.Refusal decided = checked == null ? budget.reserve(checkedSize) : checked;
             if (decided == null) {
               held.put(key, value);
             } else {
@@ -287,12 +288,15 @@ final class Contents {
       held.put(key, SharedContent.of(local, catalogId));
       return;
     }
-    Download download = new Download(sha1, catalogId, primary, names, sizes);
-    if (refusal == null && budget != null) {
+    if (refusal == null) {
+      refusal = ContentCheck.checkAnnounced(names, sizes);
+    }
+    Download download = refusal == null ? new Download(sha1, catalogId, primary, names, sizes) : null;
+    if (refusal == null) {
       refusal = budget.reserve(download.total);
-      if (refusal != null) {
-        refused.put(key, refusal);
-      }
+    }
+    if (refusal != null) {
+      refused.putIfAbsent(key, refusal);
     }
     if (refusal != null) {
       events.refused(peer, sha1, refusal);
@@ -318,7 +322,7 @@ final class Contents {
   void closed(Peer peer) {
     for (String key : new ArrayList<>(peer.downloads.keySet())) {
       Download download = peer.downloads.remove(key);
-      if (download != null && budget != null) {
+      if (download != null) {
         budget.release(download.total);
       }
     }
@@ -351,11 +355,9 @@ final class Contents {
         }
         if (content == null) {
           refused.putIfAbsent(key, download.refusal);
-          if (budget != null) {
-            budget.release(download.total);
-          }
+          budget.release(download.total);
           events.refused(peer, sha1, download.refusal);
-        } else if (held.putIfAbsent(key, SharedContent.of(content, download.catalogId)) != null && budget != null) {
+        } else if (held.putIfAbsent(key, SharedContent.of(content, download.catalogId)) != null) {
           budget.release(download.total);
         }
         events.settled();
