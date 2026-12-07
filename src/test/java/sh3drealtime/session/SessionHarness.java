@@ -62,13 +62,16 @@ final class SessionHarness implements AutoCloseable {
 
   private final Path catalogFolder;
   private final String password;
+  /** Null for every interface. */
+  private final InetAddress bindAddress;
   private final Participant host;
   private Host hostSession;
   private final List<Participant> guests = new ArrayList<>();
   private final List<Link> links = new ArrayList<>();
 
-  private SessionHarness(Consumer<Participant> hostSetup, String password) throws Exception {
+  private SessionHarness(Consumer<Participant> hostSetup, String password, InetAddress bindAddress) throws Exception {
     this.password = password;
+    this.bindAddress = bindAddress;
     catalogFolder = Files.createTempDirectory("sh3drealtime-catalog");
     Files.write(catalogFolder.resolve("chair.obj"), "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n".getBytes(StandardCharsets.US_ASCII));
     host = new Participant("host");
@@ -79,7 +82,7 @@ final class SessionHarness implements AutoCloseable {
   private Host openHost(int port) throws Exception {
     return host.call(home -> {
       try {
-        return Host.open(home, host.preferences, host.executor, InetAddress.getLoopbackAddress(), port, VERSION,
+        return Host.open(home, host.preferences, host.executor, bindAddress, port, VERSION,
             HOST_NAME, password, new Host.Listener() {
               @Override
               public void remoteApplied() {
@@ -134,7 +137,7 @@ final class SessionHarness implements AutoCloseable {
 
   /** Opens the host's home, built by {@code hostSetup} on the host's executor, then joins {@code guestCount} guests. */
   static SessionHarness start(int guestCount, Consumer<Participant> hostSetup) throws Exception {
-    SessionHarness harness = new SessionHarness(hostSetup, "");
+    SessionHarness harness = new SessionHarness(hostSetup, "", InetAddress.getLoopbackAddress());
     for (int i = 0; i < guestCount; i++) {
       harness.join();
     }
@@ -170,7 +173,12 @@ final class SessionHarness implements AutoCloseable {
 
   /** Opens an empty home protected by {@code password}, without guests. */
   static SessionHarness withPassword(String password) throws Exception {
-    return new SessionHarness(host -> {}, password);
+    return new SessionHarness(host -> {}, password, InetAddress.getLoopbackAddress());
+  }
+
+  /** Opens an empty home on every interface, so that guests can come from IPv4 and IPv6 loopback addresses. */
+  static SessionHarness onEveryInterface() throws Exception {
+    return new SessionHarness(host -> {}, "", null);
   }
 
   Participant join() throws Exception {

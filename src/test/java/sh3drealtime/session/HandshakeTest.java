@@ -11,8 +11,10 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.Socket;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class HandshakeTest {
@@ -59,6 +61,24 @@ class HandshakeTest {
       String hostVersion = "refused test/" + Home.CURRENT_VERSION;
       assertEquals(Arrays.asList(hostVersion), newerPlugin.awaitEvents(1));
       assertEquals(Arrays.asList(hostVersion), newerFormat.awaitEvents(1));
+    }
+  }
+
+  @Test
+  void onePeerHoldingHandshakesOpenCantKeepOthersOut() throws Exception {
+    InetAddress peer = InetAddress.getByName("::1");
+    List<Socket> held = new ArrayList<>();
+    try (SessionHarness session = SessionHarness.onEveryInterface()) {
+      for (int i = 0; i < 10; i++) {
+        held.add(connect(peer, session));
+      }
+      assertEquals(-1, held.get(2).getInputStream().read(), "a third handshake from the same address");
+
+      assertEquals(Arrays.asList("joined"), session.join().awaitEvents(1));
+    } finally {
+      for (Socket socket : held) {
+        socket.close();
+      }
     }
   }
 
@@ -111,7 +131,11 @@ class HandshakeTest {
   }
 
   private static Socket connect(SessionHarness session) throws Exception {
-    Socket socket = new Socket(InetAddress.getLoopbackAddress(), session.port());
+    return connect(InetAddress.getLoopbackAddress(), session);
+  }
+
+  private static Socket connect(InetAddress address, SessionHarness session) throws Exception {
+    Socket socket = new Socket(address, session.port());
     socket.setSoTimeout(5_000);
     return socket;
   }
