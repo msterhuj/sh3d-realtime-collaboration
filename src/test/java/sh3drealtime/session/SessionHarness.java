@@ -220,6 +220,7 @@ final class SessionHarness implements AutoCloseable {
       return guest;
     }
     guest.guestSession = session;
+    guest.home = new Home(session.wallHeight());
     guest.edit(home -> session.start(home, new Guest.Listener() {
       @Override
       public void joined(String hostFileName) {
@@ -419,7 +420,8 @@ final class SessionHarness implements AutoCloseable {
 
   final class Participant {
     final String name;
-    final Home home = new Home();
+    /** A guest's is replaced by one with the host's wall height once welcomed. */
+    Home home = new Home();
     final UserPreferences preferences;
     final ExecutorService executor;
     /** Arrival, reconnection and end notifications of a guest, and own changes withdrawn, in order; on its executor. */

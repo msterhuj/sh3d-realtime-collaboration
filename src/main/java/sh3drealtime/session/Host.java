@@ -484,6 +484,7 @@ public final class Host {
     guest.connection.send(Protocol.frame(WELCOME, out -> {
       out.writeInt(guest.id);
       out.writeLong(sharedHomeId);
+      out.writeFloat(home.getWallHeight());
     }));
     for (Map.Entry<Integer, String> participant : participants().entrySet()) {
       guest.connection.send(arrived(participant.getKey(), participant.getValue()));

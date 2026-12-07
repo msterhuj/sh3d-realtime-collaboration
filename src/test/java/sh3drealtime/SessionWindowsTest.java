@@ -197,6 +197,18 @@ class SessionWindowsTest {
 
   /** Scenarios S1 and S3 of docs/research/modified-apres-annulation.md, at the host. */
   @Test
+  void aGuestWindowHasTheHostsWallHeightAndThePreferencesKeepTheirs() throws Exception {
+    float preferred = onEdt(preferences::getNewWallHeight);
+    Home hostHome = open(new Home(preferred + 71));
+    int port = onEdt(() -> plugin(hostHome).openToNetwork(0, "Alice", ""));
+
+    Home guestHome = join(hostHome, port, "Bob");
+
+    assertEquals(preferred + 71, onEdt(guestHome::getWallHeight).floatValue());
+    assertEquals(preferred, onEdt(preferences::getNewWallHeight).floatValue());
+  }
+
+  @Test
   void undoLeavesTheHostModifiedWhileAReceivedOperationIsUnsaved() throws Exception {
     Home[] homes = hostAndGuest();
     Home hostHome = homes[0];

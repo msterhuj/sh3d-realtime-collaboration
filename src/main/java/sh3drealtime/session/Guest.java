@@ -146,6 +146,8 @@ public final class Guest {
   private boolean welcomed;
   private boolean stateReceived;
   private long sharedHomeId;
+  /** The host's, fixed at the creation of a home. */
+  private float wallHeight;
   private long lastOpId;
   private long lastSeq = -1;
   private String hostFileName;
@@ -251,6 +253,11 @@ public final class Guest {
   /** This guest's participant id, 0 until welcomed. */
   public int id() {
     return participantId;
+  }
+
+  /** The wall height of the host's home, which the home given to {@link #start} must have. */
+  public float wallHeight() {
+    return wallHeight;
   }
 
   /** Display names by participant id, the host's {@link Host#ID} first. */
@@ -462,6 +469,7 @@ public final class Guest {
             return;
           }
           sharedHomeId = homeId;
+          wallHeight = in.readFloat();
           welcome.countDown();
         } else if (tag == STATE && welcomed && !stateReceived) {
           stateReceived = true;
