@@ -658,10 +658,15 @@ final class SessionHarness implements AutoCloseable {
 
     /** Breaks every connection, losing what they held, and refuses new ones until {@link #up}. */
     void down() {
-      down = true;
+      refuse();
       for (Pair pair : snapshot()) {
         pair.close();
       }
+    }
+
+    /** Accepts new connections and closes them at once, until {@link #up}; the current ones go on. */
+    void refuse() {
+      down = true;
     }
 
     void up() {
